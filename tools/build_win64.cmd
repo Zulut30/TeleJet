@@ -35,6 +35,16 @@ if "%VCVARS%"=="" (
 call "%VCVARS%" -vcvars_ver=14.44
 if errorlevel 1 exit /b 1
 
+REM Ninja tracks header dependencies by matching the localized /showIncludes prefix of
+REM cl.exe. cl prints it in the console output code page, while CMake decodes it with the
+REM console input code page when it first detects the compiler. With a mismatch ninja
+REM records no headers at all, objects go stale after header edits and class layouts
+REM disagree between translation units. Configure and build under one code page (UTF-8).
+set "TJ_OLD_CP="
+for /f "tokens=2 delims=:." %%C in ('chcp') do set "TJ_OLD_CP=%%C"
+if defined TJ_OLD_CP set "TJ_OLD_CP=!TJ_OLD_CP: =!"
+chcp 65001 >nul
+
 set "REPO_DIR=%~dp0.."
 for %%I in ("%REPO_DIR%") do set "REPO_DIR=%%~fI"
 for %%I in ("%REPO_DIR%\..") do set "BUILD_ROOT=%%~fI"
@@ -110,12 +120,17 @@ if "%RECONFIGURE%"=="1" (
         -D DESKTOP_APP_ENABLE_LTO=OFF
     set "CFG_ERR=!errorlevel!"
     popd
-    if not "!CFG_ERR!"=="0" exit /b !CFG_ERR!
+    if not "!CFG_ERR!"=="0" (
+        if defined TJ_OLD_CP chcp !TJ_OLD_CP! >nul
+        exit /b !CFG_ERR!
+    )
 )
 
 echo [TeleJet] Building TeleJet ^(%CONFIG%^)...
 cmake --build "%REPO_DIR%\out" --config %CONFIG% --target Telegram --parallel
-if errorlevel 1 exit /b 1
+set "BUILD_ERR=!errorlevel!"
+if defined TJ_OLD_CP chcp !TJ_OLD_CP! >nul
+if not "!BUILD_ERR!"=="0" exit /b 1
 
 echo [TeleJet] Done! Binary: %REPO_DIR%\out\%CONFIG%\TeleJet.exe
 exit /b 0
