@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "menu/menu_send.h"
+#include "telejet/telejet_smooth_scroll.h"
 #include "ui/controls/swipe_handler.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/scroll_area.h"
@@ -96,6 +97,8 @@ ContentWidget::ContentWidget(
 		update();
 	}, lifetime());
 	if (_controller->section().type() != Section::Type::Profile) {
+		// TeleJet: 120Hz smooth wheel scrolling for Settings, Shared Media, Info.
+		TeleJet::InstallSmoothScroll(_scroll.data());
 		rpl::combine(
 			_controller->wrapValue(),
 			_controller->searchEnabledByContent(),

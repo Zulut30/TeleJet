@@ -2716,6 +2716,10 @@ int Session::heavyViewPartsCount() const {
 	return int(_heavyViewParts.size());
 }
 
+void Session::purgeScheduledCaches() {
+	clearScheduledPhotoCache();
+}
+
 void Session::registerShownSpoiler(not_null<ViewElement*> view) {
 	_shownSpoilers.emplace(view);
 }

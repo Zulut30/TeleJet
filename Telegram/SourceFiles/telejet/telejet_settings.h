@@ -54,6 +54,26 @@ public:
 	[[nodiscard]] bool hideStories() const;
 	void setHideStories(bool enabled);
 
+	// Performance 2.0: Thread pool, FFmpeg & Active Commit Watchdog controls
+	[[nodiscard]] bool limitWorkerThreads() const;
+	void setLimitWorkerThreads(bool enabled);
+	[[nodiscard]] int maxWorkerThreads() const;
+	[[nodiscard]] int maxMtpFileThreads() const;
+	[[nodiscard]] int maxFfmpegThreads() const;
+	[[nodiscard]] int maxClipWorkers() const;
+	[[nodiscard]] int pixmapCacheLimitKb() const;
+
+	[[nodiscard]] bool memoryWatchdog() const;
+	void setMemoryWatchdog(bool enabled);
+	[[nodiscard]] int memoryWatchdogLimitMb() const;
+	void setMemoryWatchdogLimitMb(int megabytes);
+
+	// Fluidity & UI polish controls
+	[[nodiscard]] bool smoothUiAnimations() const;
+	void setSmoothUiAnimations(bool enabled);
+	[[nodiscard]] bool smoothScrolling() const;
+	void setSmoothScrolling(bool enabled);
+
 	// Privacy & Ghost Mode controls
 	[[nodiscard]] bool ghostMode() const;
 	void setGhostMode(bool enabled);
@@ -83,15 +103,23 @@ private:
 	void notifyChanged();
 
 	rpl::variable<PerformanceProfile> _profile = PerformanceProfile::Turbo;
+	std::atomic<PerformanceProfile> _profileAtomic = PerformanceProfile::Turbo;
 
 	std::atomic<bool> _backgroundMemoryTrim = true;
 	std::atomic<int> _backgroundTrimDelaySec = 30;
 	std::atomic<bool> _autoUnloadInactiveHistories = true;
-	std::atomic<int> _maxCachedHistories = 20;
+	std::atomic<int> _maxCachedHistories = 16;
 	std::atomic<int> _preloadPages = 1;
 	std::atomic<bool> _deferStartupMaintenance = true;
 	std::atomic<bool> _disableSponsoredMessages = true;
 	std::atomic<bool> _hideStories = false;
+
+	std::atomic<bool> _limitWorkerThreads = true;
+	std::atomic<bool> _memoryWatchdog = true;
+	std::atomic<int> _memoryWatchdogLimitMb = 700;
+
+	std::atomic<bool> _smoothUiAnimations = true;
+	std::atomic<bool> _smoothScrolling = true;
 
 	std::atomic<bool> _ghostMode = false;
 	std::atomic<bool> _ghostDontSendRead = true;

@@ -2178,6 +2178,8 @@ PRIVATE
     telejet/telejet_settings.h
     telejet/telejet_settings_section.cpp
     telejet/telejet_settings_section.h
+    telejet/telejet_smooth_scroll.cpp
+    telejet/telejet_smooth_scroll.h
     telejet/telejet_version.h
     test/test_activation.cpp
     test/test_activation.h
@@ -3055,10 +3057,14 @@ PRIVATE
 )
 
 # TeleJet: Maximum Release performance & code-size optimization flags.
-# Note: /OPT:ICF is omitted so 16 GB CI runners stay well within linker RAM limits.
+# Note: /OPT:ICF is omitted, and /DEBUG:NONE is appended when crash reports are disabled
+# so MSVC link.exe stays fast (~25s) and well under 3 GB RAM on local PCs and 16 GB CI runners.
 if (MSVC)
     target_compile_options(Telegram PRIVATE $<$<CONFIG:Release>:/Oi /Ot /Gw /Gy>)
     target_link_options(Telegram PRIVATE $<$<CONFIG:Release>:/OPT:REF>)
+    if (DESKTOP_APP_DISABLE_CRASH_REPORTS)
+        target_link_options(common_options INTERFACE $<$<CONFIG:Release>:/DEBUG:NONE>)
+    endif()
 endif()
 
 get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

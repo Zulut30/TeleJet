@@ -112,6 +112,8 @@ private:
 	void applyValue(const QByteArray &key, const QByteArray &value);
 	void resetValue(const QByteArray &key);
 	void reset(const Language &language);
+	// TeleJet: Built-in Russian localization for TeleJet-specific settings keys.
+	void applyTeleJetLocalization();
 	void fillFromCustomContent(
 		const QString &absolutePath,
 		const QString &relativePath,

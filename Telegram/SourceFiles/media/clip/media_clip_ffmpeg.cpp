@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/file_location.h"
 #include "logs.h"
 #include "media/media_common.h"
+#include "telejet/telejet_settings.h"
 
 namespace Media {
 namespace Clip {
@@ -324,6 +325,15 @@ bool FFMpegReaderImplementation::start(Mode mode, crl::time &positionMs) {
 	}
 	_codecContext->pkt_timebase = _fmtContext->streams[_streamId]->time_base;
 	av_opt_set_int(_codecContext, "refcounted_frames", 1, 0);
+	// TeleJet: Cap GIF/clip decoder threads to avoid auto-spawning 16+ threads per clip.
+	if (TeleJet::Settings::Instance().limitWorkerThreads()) {
+		const auto clipThreads = std::clamp(
+			TeleJet::Settings::Instance().maxFfmpegThreads(),
+			1,
+			2);
+		_codecContext->thread_count = clipThreads;
+		av_opt_set_int(_codecContext, "threads", clipThreads, 0);
+	}
 
 	const auto codec = FFmpeg::FindDecoder(_codecContext);
 	if (!codec) {

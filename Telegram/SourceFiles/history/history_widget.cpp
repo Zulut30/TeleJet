@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/bot_keyboard.h"
 #include "chat_helpers/emoji_suggestions_widget.h"
 #include "chat_helpers/field_autocomplete.h"
+#include "telejet/telejet_smooth_scroll.h"
 #include "chat_helpers/message_field.h"
 #include "chat_helpers/rich_paste_toast.h"
 #include "chat_helpers/tabbed_panel.h"
@@ -409,6 +410,8 @@ HistoryWidget::HistoryWidget(
 		_scroll.data(),
 		[=] { Tgw::ListScroll::Input(this); },
 		crossAxis);
+	// TeleJet: 120Hz critically-damped smooth wheel scrolling for chat messages.
+	TeleJet::InstallSmoothScroll(_scroll.data());
 	_scroll->scrolls() | rpl::on_next([=] {
 		handleScroll();
 	}, lifetime());

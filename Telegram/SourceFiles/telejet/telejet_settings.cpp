@@ -14,6 +14,7 @@ https://github.com/Zulut30/TeleJet/blob/dev/LEGAL
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QSaveFile>
+#include <QtCore/QThread>
 #include <algorithm>
 
 namespace TeleJet {
@@ -84,8 +85,10 @@ void Settings::loadFromFile(const QString &path, bool isPolicy) {
 	const auto obj = doc.object();
 
 	if (obj.contains(u"performanceProfile"_q)) {
-		_profile = ParseProfile(obj.value(u"performanceProfile"_q).toInt(
+		const auto parsed = ParseProfile(obj.value(u"performanceProfile"_q).toInt(
 			int(PerformanceProfile::Turbo)));
+		_profileAtomic.store(parsed, std::memory_order_relaxed);
+		_profile = parsed;
 	}
 	if (obj.contains(u"backgroundMemoryTrim"_q)) {
 		_backgroundMemoryTrim.store(
@@ -104,7 +107,7 @@ void Settings::loadFromFile(const QString &path, bool isPolicy) {
 	}
 	if (obj.contains(u"maxCachedHistories"_q)) {
 		_maxCachedHistories.store(
-			std::clamp(obj.value(u"maxCachedHistories"_q).toInt(20), 4, 200),
+			std::clamp(obj.value(u"maxCachedHistories"_q).toInt(16), 4, 200),
 			std::memory_order_relaxed);
 	}
 	if (obj.contains(u"preloadPages"_q)) {
@@ -125,6 +128,37 @@ void Settings::loadFromFile(const QString &path, bool isPolicy) {
 	if (obj.contains(u"hideStories"_q)) {
 		_hideStories.store(
 			obj.value(u"hideStories"_q).toBool(false),
+			std::memory_order_relaxed);
+	}
+	if (obj.contains(u"limitWorkerThreads"_q)) {
+		_limitWorkerThreads.store(
+			obj.value(u"limitWorkerThreads"_q).toBool(true),
+			std::memory_order_relaxed);
+	}
+	if (obj.contains(u"memoryWatchdog"_q)) {
+		_memoryWatchdog.store(
+			obj.value(u"memoryWatchdog"_q).toBool(true),
+			std::memory_order_relaxed);
+	}
+	if (obj.contains(u"memoryWatchdogLimitMb"_q)) {
+		_memoryWatchdogLimitMb.store(
+			std::clamp(obj.value(u"memoryWatchdogLimitMb"_q).toInt(700), 256, 4096),
+			std::memory_order_relaxed);
+	} else {
+		// Derive sensible watchdog default from profile when upgrading from v1 config.
+		const auto p = _profile.current();
+		_memoryWatchdogLimitMb.store(
+			(p == PerformanceProfile::Ultra) ? 450 : (p == PerformanceProfile::Turbo ? 700 : 1024),
+			std::memory_order_relaxed);
+	}
+	if (obj.contains(u"smoothUiAnimations"_q)) {
+		_smoothUiAnimations.store(
+			obj.value(u"smoothUiAnimations"_q).toBool(true),
+			std::memory_order_relaxed);
+	}
+	if (obj.contains(u"smoothScrolling"_q)) {
+		_smoothScrolling.store(
+			obj.value(u"smoothScrolling"_q).toBool(true),
 			std::memory_order_relaxed);
 	}
 	if (obj.contains(u"ghostMode"_q)) {
@@ -166,10 +200,15 @@ void Settings::save() const {
 	obj.insert(u"deferStartupMaintenance"_q, deferStartupMaintenance());
 	obj.insert(u"disableSponsoredMessages"_q, disableSponsoredMessages());
 	obj.insert(u"hideStories"_q, hideStories());
+	obj.insert(u"limitWorkerThreads"_q, limitWorkerThreads());
+	obj.insert(u"memoryWatchdog"_q, memoryWatchdog());
+	obj.insert(u"memoryWatchdogLimitMb"_q, memoryWatchdogLimitMb());
+	obj.insert(u"smoothUiAnimations"_q, smoothUiAnimations());
+	obj.insert(u"smoothScrolling"_q, smoothScrolling());
 	obj.insert(u"ghostMode"_q, ghostMode());
-	obj.insert(u"ghostDontSendRead"_q, _ghostDontSendRead.load(std::memory_order_relaxed));
-	obj.insert(u"ghostDontSendTyping"_q, _ghostDontSendTyping.load(std::memory_order_relaxed));
-	obj.insert(u"ghostDontSendOnline"_q, _ghostDontSendOnline.load(std::memory_order_relaxed));
+	obj.insert(u"ghostDontSendRead"_q, ghostDontSendReadFlag());
+	obj.insert(u"ghostDontSendTyping"_q, ghostDontSendTypingFlag());
+	obj.insert(u"ghostDontSendOnline"_q, ghostDontSendOnlineFlag());
 
 	QSaveFile file(path);
 	if (file.open(QIODevice::WriteOnly)) {
@@ -179,34 +218,50 @@ void Settings::save() const {
 }
 
 void Settings::applyProfile(PerformanceProfile profile) {
+	_profileAtomic.store(profile, std::memory_order_relaxed);
 	_profile = profile;
 	switch (profile) {
 	case PerformanceProfile::Ultra:
 		_backgroundMemoryTrim.store(true, std::memory_order_relaxed);
 		_backgroundTrimDelaySec.store(15, std::memory_order_relaxed);
 		_autoUnloadInactiveHistories.store(true, std::memory_order_relaxed);
-		_maxCachedHistories.store(8, std::memory_order_relaxed);
-		_preloadPages.store(0, std::memory_order_relaxed);
+		_maxCachedHistories.store(6, std::memory_order_relaxed);
+		_preloadPages.store(1, std::memory_order_relaxed);
 		_deferStartupMaintenance.store(true, std::memory_order_relaxed);
 		_hideStories.store(true, std::memory_order_relaxed);
+		_limitWorkerThreads.store(true, std::memory_order_relaxed);
+		_memoryWatchdog.store(true, std::memory_order_relaxed);
+		_memoryWatchdogLimitMb.store(450, std::memory_order_relaxed);
+		_smoothUiAnimations.store(true, std::memory_order_relaxed);
+		_smoothScrolling.store(true, std::memory_order_relaxed);
 		break;
 	case PerformanceProfile::Turbo:
 		_backgroundMemoryTrim.store(true, std::memory_order_relaxed);
 		_backgroundTrimDelaySec.store(30, std::memory_order_relaxed);
 		_autoUnloadInactiveHistories.store(true, std::memory_order_relaxed);
-		_maxCachedHistories.store(20, std::memory_order_relaxed);
+		_maxCachedHistories.store(16, std::memory_order_relaxed);
 		_preloadPages.store(1, std::memory_order_relaxed);
 		_deferStartupMaintenance.store(true, std::memory_order_relaxed);
 		_hideStories.store(false, std::memory_order_relaxed);
+		_limitWorkerThreads.store(true, std::memory_order_relaxed);
+		_memoryWatchdog.store(true, std::memory_order_relaxed);
+		_memoryWatchdogLimitMb.store(700, std::memory_order_relaxed);
+		_smoothUiAnimations.store(true, std::memory_order_relaxed);
+		_smoothScrolling.store(true, std::memory_order_relaxed);
 		break;
 	case PerformanceProfile::Native:
 		_backgroundMemoryTrim.store(true, std::memory_order_relaxed);
 		_backgroundTrimDelaySec.store(60, std::memory_order_relaxed);
 		_autoUnloadInactiveHistories.store(false, std::memory_order_relaxed);
-		_maxCachedHistories.store(40, std::memory_order_relaxed);
+		_maxCachedHistories.store(36, std::memory_order_relaxed);
 		_preloadPages.store(2, std::memory_order_relaxed);
 		_deferStartupMaintenance.store(true, std::memory_order_relaxed);
 		_hideStories.store(false, std::memory_order_relaxed);
+		_limitWorkerThreads.store(false, std::memory_order_relaxed);
+		_memoryWatchdog.store(false, std::memory_order_relaxed);
+		_memoryWatchdogLimitMb.store(1024, std::memory_order_relaxed);
+		_smoothUiAnimations.store(true, std::memory_order_relaxed);
+		_smoothScrolling.store(true, std::memory_order_relaxed);
 		break;
 	}
 	save();
@@ -214,7 +269,7 @@ void Settings::applyProfile(PerformanceProfile profile) {
 }
 
 PerformanceProfile Settings::performanceProfile() const {
-	return _profile.current();
+	return _profileAtomic.load(std::memory_order_relaxed);
 }
 
 rpl::producer<PerformanceProfile> Settings::performanceProfileValue() const {
@@ -307,6 +362,121 @@ bool Settings::hideStories() const {
 
 void Settings::setHideStories(bool enabled) {
 	if (_hideStories.exchange(enabled, std::memory_order_relaxed) != enabled) {
+		save();
+		notifyChanged();
+	}
+}
+
+bool Settings::limitWorkerThreads() const {
+	return _limitWorkerThreads.load(std::memory_order_relaxed);
+}
+
+void Settings::setLimitWorkerThreads(bool enabled) {
+	if (_limitWorkerThreads.exchange(enabled, std::memory_order_relaxed) != enabled) {
+		save();
+		notifyChanged();
+	}
+}
+
+int Settings::maxWorkerThreads() const {
+	const auto hw = std::max(QThread::idealThreadCount(), 2);
+	if (!limitWorkerThreads()) {
+		return hw;
+	}
+	switch (performanceProfile()) {
+	case PerformanceProfile::Ultra: return std::min(hw, 4);
+	case PerformanceProfile::Turbo: return std::min(hw, 6);
+	case PerformanceProfile::Native: return std::min(hw, 8);
+	}
+	return std::min(hw, 6);
+}
+
+int Settings::maxMtpFileThreads() const {
+	const auto hw = std::max(QThread::idealThreadCount(), 2);
+	if (!limitWorkerThreads()) {
+		return hw;
+	}
+	switch (performanceProfile()) {
+	case PerformanceProfile::Ultra: return std::min(hw, 4);
+	case PerformanceProfile::Turbo: return std::min(hw, 6);
+	case PerformanceProfile::Native: return std::min(hw, 8);
+	}
+	return std::min(hw, 6);
+}
+
+int Settings::maxFfmpegThreads() const {
+	if (!limitWorkerThreads()) {
+		return 0; // FFmpeg auto
+	}
+	switch (performanceProfile()) {
+	case PerformanceProfile::Ultra: return 1;
+	case PerformanceProfile::Turbo: return 2;
+	case PerformanceProfile::Native: return 4;
+	}
+	return 2;
+}
+
+int Settings::maxClipWorkers() const {
+	if (!limitWorkerThreads()) {
+		return 8;
+	}
+	switch (performanceProfile()) {
+	case PerformanceProfile::Ultra: return 2;
+	case PerformanceProfile::Turbo: return 4;
+	case PerformanceProfile::Native: return 8;
+	}
+	return 4;
+}
+
+int Settings::pixmapCacheLimitKb() const {
+	switch (performanceProfile()) {
+	case PerformanceProfile::Ultra: return 2048;
+	case PerformanceProfile::Turbo: return 4096;
+	case PerformanceProfile::Native: return 10240;
+	}
+	return 4096;
+}
+
+bool Settings::memoryWatchdog() const {
+	return _memoryWatchdog.load(std::memory_order_relaxed);
+}
+
+void Settings::setMemoryWatchdog(bool enabled) {
+	if (_memoryWatchdog.exchange(enabled, std::memory_order_relaxed) != enabled) {
+		save();
+		notifyChanged();
+	}
+}
+
+int Settings::memoryWatchdogLimitMb() const {
+	return _memoryWatchdogLimitMb.load(std::memory_order_relaxed);
+}
+
+void Settings::setMemoryWatchdogLimitMb(int megabytes) {
+	const auto clamped = std::clamp(megabytes, 256, 4096);
+	if (_memoryWatchdogLimitMb.exchange(clamped, std::memory_order_relaxed) != clamped) {
+		save();
+		notifyChanged();
+	}
+}
+
+bool Settings::smoothUiAnimations() const {
+	return _smoothUiAnimations.load(std::memory_order_relaxed);
+}
+
+void Settings::setSmoothUiAnimations(bool enabled) {
+	if (_smoothUiAnimations.exchange(enabled, std::memory_order_relaxed) != enabled) {
+		save();
+		notifyChanged();
+	}
+}
+
+bool Settings::smoothScrolling() const {
+	return _smoothScrolling.load(std::memory_order_relaxed);
+}
+
+void Settings::setSmoothScrolling(bool enabled) {
+	if (_smoothScrolling.exchange(enabled, std::memory_order_relaxed) != enabled) {
 		save();
 		notifyChanged();
 	}

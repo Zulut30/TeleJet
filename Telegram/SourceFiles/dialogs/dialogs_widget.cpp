@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/ui/dialogs_stories_content.h"
 #include "dialogs/ui/dialogs_stories_list.h"
 #include "dialogs/ui/dialogs_suggestions.h"
+#include "telejet/telejet_smooth_scroll.h"
 #include "dialogs/ui/dialogs_top_bar_suggestion_content.h"
 #include "dialogs/dialogs_inner_widget.h"
 #include "dialogs/dialogs_key.h"
@@ -271,6 +272,8 @@ Widget::Widget(
 		_stories ? OverscrollType::Virtual : OverscrollType::Real,
 		OverscrollType::Real);
 	_scroll->setOverscrollPullDistances(st::dialogsStoriesFull.height, 0);
+	// TeleJet: 120Hz critically-damped smooth wheel scrolling for chat list.
+	TeleJet::InstallSmoothScroll(_scroll.data());
 	_innerList = _scroll->setOwnedWidget(
 		object_ptr<Ui::VerticalLayout>(this));
 	_inner = _innerList->add(object_ptr<InnerWidget>(

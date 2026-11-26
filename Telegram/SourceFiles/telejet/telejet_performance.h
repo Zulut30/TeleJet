@@ -17,6 +17,8 @@ namespace TeleJet {
 
 struct MemoryStats {
 	uint64 residentBytes = 0;
+	uint64 commitBytes = 0;
+	int threadCount = 0;
 	int loadedHistories = 0;
 	int heavyViewParts = 0;
 	int64 startupMs = 0;
@@ -25,14 +27,23 @@ struct MemoryStats {
 struct TrimResult {
 	uint64 beforeBytes = 0;
 	uint64 afterBytes = 0;
+	uint64 beforeCommitBytes = 0;
+	uint64 afterCommitBytes = 0;
 	int unloadedHistories = 0;
 	int unloadedHeavyViews = 0;
+	int clearedChatThemes = 0;
 };
 
+void InitEarlyPerformance();
 [[nodiscard]] uint64 CurrentProcessMemoryBytes();
+[[nodiscard]] uint64 CurrentProcessCommitBytes();
+[[nodiscard]] int CurrentProcessThreadCount();
+void TrimHeapMemory();
+void TrimOsWorkingSet();
 void TrimOsMemory();
 [[nodiscard]] PowerSaving::Flags PowerSavingFlagsForProfile(
-	PerformanceProfile profile);
+	PerformanceProfile profile,
+	bool keepLightUiAnimations = true);
 
 class PerformanceManager final {
 public:
@@ -49,17 +60,24 @@ public:
 	void touchHistory(not_null<History*> history);
 
 	[[nodiscard]] MemoryStats collectStats() const;
-	TrimResult trimNow(bool unloadHeavyViews = true);
+	TrimResult trimNow(
+		bool unloadHeavyViews = true,
+		bool includeOsWorkingSet = true,
+		int maxHistoriesOverride = -1);
 
 private:
 	void applyPerformanceProfile(bool persist);
 	void runBackgroundTrim();
+	void checkMemoryWatchdog();
 	int sweepInactiveHistories(int maxKeep);
+	int clearAllCachedChatThemes();
 	[[nodiscard]] base::flat_set<not_null<History*>> collectProtectedHistories() const;
 	[[nodiscard]] bool allWindowsHiddenOrMinimized() const;
 
 	base::Timer _backgroundTrimTimer;
+	base::Timer _watchdogTimer;
 	base::flat_map<PeerId, crl::time> _historyLastTouched;
+	crl::time _lastWatchdogTrim = 0;
 	int64 _startupMs = 0;
 	bool _started = false;
 	rpl::lifetime _lifetime;

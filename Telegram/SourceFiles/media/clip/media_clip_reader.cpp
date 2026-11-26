@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "logs.h"
 #include "media/clip/media_clip_check_streaming.h"
 #include "media/clip/media_clip_ffmpeg.h"
+#include "telejet/telejet_settings.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/painter.h"
 
@@ -221,7 +222,12 @@ Reader::Reader(const QByteArray &data, Callback &&callback)
 }
 
 void Reader::init(const Core::FileLocation &location, const QByteArray &data) {
-	if (Workers.size() < kClipThreadsCount) {
+	// TeleJet: Cap clip worker QThreads based on active performance profile.
+	const auto maxClipWorkers = std::clamp(
+		TeleJet::Settings::Instance().maxClipWorkers(),
+		1,
+		kClipThreadsCount);
+	if (int(Workers.size()) < maxClipWorkers) {
 		_threadIndex = Workers.size();
 		Workers.push_back(std::make_unique<Worker>());
 	} else {

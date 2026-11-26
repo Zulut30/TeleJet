@@ -3,12 +3,18 @@ setlocal EnableDelayedExpansion
 
 REM TeleJet local Windows x64 build script
 REM Usage:
-REM   tools\build_win64.cmd [Release|Debug] [--reconfigure]
+REM   tools\build_win64.cmd [Release|Debug] [--reconfigure] [--msvc-link]
 
-set "CONFIG=%~1"
-if "%CONFIG%"=="" set "CONFIG=Release"
+set "CONFIG=Release"
 set "RECONFIGURE=0"
-if /I "%~2"=="--reconfigure" set "RECONFIGURE=1"
+set "USE_MSVC_LINK=0"
+
+for %%A in (%*) do (
+    if /I "%%~A"=="Release" set "CONFIG=Release"
+    if /I "%%~A"=="Debug" set "CONFIG=Debug"
+    if /I "%%~A"=="--reconfigure" set "RECONFIGURE=1"
+    if /I "%%~A"=="--msvc-link" set "USE_MSVC_LINK=1"
+)
 
 set "PATH=C:\Program Files (x86)\Microsoft Visual Studio\Installer;%PATH%"
 
@@ -36,6 +42,55 @@ for %%I in ("%REPO_DIR%\..") do set "BUILD_ROOT=%%~fI"
 if exist "%BUILD_ROOT%\ThirdParty\python\Scripts" set "PATH=%BUILD_ROOT%\ThirdParty\python\Scripts;%PATH%"
 if exist "%BUILD_ROOT%\ThirdParty\msys64\ucrt64\bin" set "PATH=%BUILD_ROOT%\ThirdParty\msys64\ucrt64\bin;%PATH%"
 
+REM Auto-detect LLVM lld-link (2-5x faster multi-threaded COFF linker than link.exe)
+set "LLD_DIR="
+set "LLD_LINK="
+if "%USE_MSVC_LINK%"=="0" (
+    if exist "C:\Program Files\LLVM\bin\lld-link.exe" (
+        set "LLD_DIR=C:\Program Files\LLVM\bin"
+        set "LLD_LINK=C:/Program Files/LLVM/bin/lld-link.exe"
+    ) else if exist "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\lld-link.exe" (
+        set "LLD_DIR=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin"
+        set "LLD_LINK=C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/Llvm/x64/bin/lld-link.exe"
+    ) else if exist "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin\lld-link.exe" (
+        set "LLD_DIR=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin"
+        set "LLD_LINK=C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/Llvm/x64/bin/lld-link.exe"
+    ) else (
+        for /f "delims=" %%L in ('where lld-link.exe 2^>nul') do (
+            if not defined LLD_LINK (
+                set "LLD_RAW=%%L"
+                set "LLD_DIR=%%~dpL"
+                set "LLD_LINK=!LLD_RAW:\=/!"
+            )
+        )
+    )
+)
+
+set "LINKER_ARGS="
+if defined LLD_LINK (
+    if defined LLD_DIR set "PATH=!LLD_DIR!;!PATH!"
+    echo [TeleJet] Fast linker detected: !LLD_LINK!
+    set "LINKER_ARGS=-D CMAKE_LINKER_TYPE=LLD"
+    if exist "%REPO_DIR%\out\CMakeCache.txt" (
+        findstr /I /C:"CMAKE_LINKER_TYPE:STRING=LLD" "%REPO_DIR%\out\CMakeCache.txt" >nul 2>&1
+        if errorlevel 1 (
+            echo [TeleJet] Switching CMake cache to CMAKE_LINKER_TYPE=LLD...
+            set "RECONFIGURE=1"
+        )
+    )
+) else (
+    echo [TeleJet] Linker: MSVC link.exe ^(install LLVM.LLVM for 2-5x faster lld-link^)
+    if "%USE_MSVC_LINK%"=="1" (
+        if exist "%REPO_DIR%\out\CMakeCache.txt" (
+            findstr /I /C:"CMAKE_LINKER_TYPE:STRING=LLD" "%REPO_DIR%\out\CMakeCache.txt" >nul 2>&1
+            if not errorlevel 1 (
+                set "LINKER_ARGS=-D CMAKE_LINKER_TYPE=DEFAULT"
+                set "RECONFIGURE=1"
+            )
+        )
+    )
+)
+
 if not exist "%REPO_DIR%\out\build.ninja" set "RECONFIGURE=1"
 
 if "%RECONFIGURE%"=="1" (
@@ -49,6 +104,7 @@ if "%RECONFIGURE%"=="1" (
     call "%REPO_DIR%\Telegram\configure.bat" ^
         -G "Ninja Multi-Config" ^
         !API_ARGS! ^
+        !LINKER_ARGS! ^
         -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
         -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON ^
         -D DESKTOP_APP_ENABLE_LTO=OFF

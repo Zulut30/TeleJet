@@ -19,17 +19,24 @@ https://github.com/Zulut30/TeleJet/blob/dev/LEGAL
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
+#include <QtCore/QThreadPool>
 #include <QtGui/QPixmapCache>
+#include <algorithm>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <psapi.h>
+#include <tlhelp32.h>
 #include <malloc.h>
+#include <concrt.h>
 #elif defined Q_OS_MACOS
 #include <mach/mach.h>
 #include <malloc/malloc.h>
 #elif defined Q_OS_LINUX
+#include <cstring>
 #include <fstream>
+#include <sstream>
+#include <string>
 #include <unistd.h>
 #ifdef __GLIBC__
 #include <malloc.h>
@@ -40,11 +47,11 @@ namespace TeleJet {
 namespace {
 
 constexpr auto kHistorySweepHysteresis = 4;
+constexpr auto kWatchdogIntervalMs = crl::time(30000);
+constexpr auto kWatchdogCooldownMs = crl::time(60000);
 
-} // namespace
-
-uint64 CurrentProcessMemoryBytes() {
 #ifdef Q_OS_WIN
+bool QueryWinProcessMemory(PROCESS_MEMORY_COUNTERS_EX &pmc) {
 	using GetProcessMemoryInfoFn = BOOL (WINAPI *)(
 		HANDLE,
 		PPROCESS_MEMORY_COUNTERS,
@@ -59,15 +66,89 @@ uint64 CurrentProcessMemoryBytes() {
 		}
 		return nullptr;
 	}();
-	if (fn) {
-		PROCESS_MEMORY_COUNTERS_EX pmc{};
-		pmc.cb = sizeof(pmc);
-		if (fn(
-				GetCurrentProcess(),
-				reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&pmc),
-				sizeof(pmc))) {
-			return static_cast<uint64>(pmc.WorkingSetSize);
+	if (!fn) {
+		return false;
+	}
+	pmc = PROCESS_MEMORY_COUNTERS_EX{};
+	pmc.cb = sizeof(pmc);
+	return fn(
+		GetCurrentProcess(),
+		reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&pmc),
+		sizeof(pmc)) != FALSE;
+}
+#elif defined Q_OS_LINUX
+uint64 ReadProcStatusValue(const char *prefix) {
+	std::ifstream status("/proc/self/status");
+	std::string line;
+	const auto prefixLen = std::strlen(prefix);
+	while (std::getline(status, line)) {
+		if (line.compare(0, prefixLen, prefix) == 0) {
+			std::istringstream iss(line.substr(prefixLen));
+			uint64 value = 0;
+			if (iss >> value) {
+				return value;
+			}
+			break;
 		}
+	}
+	return 0;
+}
+#endif // Q_OS_WIN / Q_OS_LINUX
+
+} // namespace
+
+void InitEarlyPerformance() {
+	auto &settings = Settings::Instance();
+	settings.load();
+
+	const auto pixmapLimitKb = settings.pixmapCacheLimitKb();
+	QPixmapCache::setCacheLimit(pixmapLimitKb);
+
+	const auto limitThreads = settings.limitWorkerThreads();
+	const auto maxWorkers = std::max(settings.maxWorkerThreads(), 2);
+	auto concrtApplied = false;
+
+	if (limitThreads) {
+		if (const auto pool = QThreadPool::globalInstance()) {
+			pool->setMaxThreadCount(maxWorkers);
+			pool->setExpiryTimeout(15000);
+		}
+#ifdef Q_OS_WIN
+		try {
+			const auto minWorkers = std::min(2, maxWorkers);
+			Concurrency::SchedulerPolicy policy(
+				3,
+				Concurrency::MinConcurrency,
+				minWorkers,
+				Concurrency::MaxConcurrency,
+				maxWorkers,
+				Concurrency::ContextPriority,
+				THREAD_PRIORITY_BELOW_NORMAL);
+			Concurrency::Scheduler::SetDefaultSchedulerPolicy(policy);
+			concrtApplied = true;
+		} catch (...) {
+			concrtApplied = false;
+		}
+#endif // Q_OS_WIN
+	}
+
+	LOG(("TeleJet Perf v2: Early thread/cache policy applied (limit=%1, concrt=%2, workers=%3, mtp=%4, ffmpeg=%5, clip=%6, pixmap=%7 KB, watchdog=%8/%9 MB).")
+		.arg(limitThreads ? 1 : 0)
+		.arg(concrtApplied ? 1 : 0)
+		.arg(maxWorkers)
+		.arg(settings.maxMtpFileThreads())
+		.arg(settings.maxFfmpegThreads())
+		.arg(settings.maxClipWorkers())
+		.arg(pixmapLimitKb)
+		.arg(settings.memoryWatchdog() ? 1 : 0)
+		.arg(settings.memoryWatchdogLimitMb()));
+}
+
+uint64 CurrentProcessMemoryBytes() {
+#ifdef Q_OS_WIN
+	PROCESS_MEMORY_COUNTERS_EX pmc{};
+	if (QueryWinProcessMemory(pmc)) {
+		return static_cast<uint64>(pmc.WorkingSetSize);
 	}
 	return 0;
 #elif defined Q_OS_MACOS
@@ -97,14 +178,85 @@ uint64 CurrentProcessMemoryBytes() {
 #endif
 }
 
-void TrimOsMemory() {
+uint64 CurrentProcessCommitBytes() {
+#ifdef Q_OS_WIN
+	PROCESS_MEMORY_COUNTERS_EX pmc{};
+	if (QueryWinProcessMemory(pmc)) {
+		return static_cast<uint64>(pmc.PrivateUsage);
+	}
+	return 0;
+#elif defined Q_OS_MACOS
+	task_vm_info_data_t vmInfo{};
+	mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+	if (task_info(
+			mach_task_self(),
+			TASK_VM_INFO,
+			reinterpret_cast<task_info_t>(&vmInfo),
+			&count) == KERN_SUCCESS) {
+		return static_cast<uint64>(vmInfo.phys_footprint);
+	}
+	return 0;
+#elif defined Q_OS_LINUX
+	const auto rssAnonKb = ReadProcStatusValue("RssAnon:");
+	const auto swapKb = ReadProcStatusValue("VmSwap:");
+	if (rssAnonKb > 0) {
+		return (rssAnonKb + swapKb) * 1024ULL;
+	}
+	const auto vmDataKb = ReadProcStatusValue("VmData:");
+	const auto vmStkKb = ReadProcStatusValue("VmStk:");
+	return (vmDataKb + vmStkKb) * 1024ULL;
+#else
+	return 0;
+#endif
+}
+
+int CurrentProcessThreadCount() {
+#ifdef Q_OS_WIN
+	const auto pid = GetCurrentProcessId();
+	const auto snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if (snap == INVALID_HANDLE_VALUE) {
+		return 0;
+	}
+	auto result = 0;
+	PROCESSENTRY32W entry{};
+	entry.dwSize = sizeof(entry);
+	if (Process32FirstW(snap, &entry)) {
+		do {
+			if (entry.th32ProcessID == pid) {
+				result = static_cast<int>(entry.cntThreads);
+				break;
+			}
+		} while (Process32NextW(snap, &entry));
+	}
+	CloseHandle(snap);
+	return result;
+#elif defined Q_OS_MACOS
+	thread_act_array_t threads = nullptr;
+	mach_msg_type_number_t count = 0;
+	if (task_threads(mach_task_self(), &threads, &count) == KERN_SUCCESS) {
+		if (threads) {
+			for (mach_msg_type_number_t i = 0; i < count; ++i) {
+				mach_port_deallocate(mach_task_self(), threads[i]);
+			}
+			vm_deallocate(
+				mach_task_self(),
+				reinterpret_cast<vm_address_t>(threads),
+				count * sizeof(thread_act_t));
+		}
+		return static_cast<int>(count);
+	}
+	return 0;
+#elif defined Q_OS_LINUX
+	return static_cast<int>(ReadProcStatusValue("Threads:"));
+#else
+	return 0;
+#endif
+}
+
+void TrimHeapMemory() {
 	QPixmapCache::clear();
 #ifdef Q_OS_WIN
 	_heapmin();
-	SetProcessWorkingSetSize(
-		GetCurrentProcess(),
-		static_cast<SIZE_T>(-1),
-		static_cast<SIZE_T>(-1));
 #elif defined Q_OS_MACOS
 	malloc_zone_pressure_relief(nullptr, 0);
 #elif defined Q_OS_LINUX && defined __GLIBC__
@@ -112,29 +264,57 @@ void TrimOsMemory() {
 #endif
 }
 
-PowerSaving::Flags PowerSavingFlagsForProfile(PerformanceProfile profile) {
+void TrimOsWorkingSet() {
+#ifdef Q_OS_WIN
+	SetProcessWorkingSetSize(
+		GetCurrentProcess(),
+		static_cast<SIZE_T>(-1),
+		static_cast<SIZE_T>(-1));
+#endif
+}
+
+void TrimOsMemory() {
+	TrimHeapMemory();
+	TrimOsWorkingSet();
+}
+
+PowerSaving::Flags PowerSavingFlagsForProfile(
+		PerformanceProfile profile,
+		bool keepLightUiAnimations) {
 	using Flag = PowerSaving::Flag;
+	auto flags = PowerSaving::Flags();
 	switch (profile) {
 	case PerformanceProfile::Ultra:
-		return PowerSaving::kAll;
+		// Disable all heavy GPU/CPU drains (video stickers, video emoji,
+		// animated backgrounds, spoilers, fullscreen effects, call fx),
+		// while preserving lightweight 120Hz UI transitions when enabled.
+		flags = PowerSaving::kAll & ~Flag::kAnimations;
+		break;
 	case PerformanceProfile::Turbo:
-		return Flag::kStickersPanel
+		// Disable heavy continuous background loops while keeping UI
+		// animations and lightweight one-shot reaction pops smooth.
+		flags = Flag::kStickersPanel
 			| Flag::kStickersChat
 			| Flag::kEmojiPanel
-			| Flag::kEmojiReactions
 			| Flag::kEmojiChat
 			| Flag::kChatBackground
 			| Flag::kChatSpoiler
 			| Flag::kEmojiStatus
 			| Flag::kChatEffects;
+		break;
 	case PerformanceProfile::Native:
-		return PowerSaving::Flags();
+		flags = PowerSaving::Flags();
+		break;
 	}
-	return PowerSaving::Flags();
+	if (!keepLightUiAnimations) {
+		flags |= Flag::kAnimations;
+	}
+	return flags;
 }
 
 PerformanceManager::PerformanceManager()
-: _backgroundTrimTimer([=] { runBackgroundTrim(); }) {
+: _backgroundTrimTimer([=] { runBackgroundTrim(); })
+, _watchdogTimer([=] { checkMemoryWatchdog(); }) {
 }
 
 PerformanceManager::~PerformanceManager() = default;
@@ -153,13 +333,23 @@ void PerformanceManager::start() {
 	) | rpl::skip(1) | rpl::on_next([=](PerformanceProfile) {
 		applyPerformanceProfile(true);
 	}, _lifetime);
+
+	// React live when user toggles lightweight UI animations or thread/cache settings.
+	settings.changes(
+	) | rpl::on_next([=] {
+		applyPerformanceProfile(false);
+	}, _lifetime);
+
+	_watchdogTimer.callEach(kWatchdogIntervalMs);
 }
 
 void PerformanceManager::recordStartupDuration(crl::time ms) {
 	_startupMs = static_cast<int64>(ms);
-	LOG(("TeleJet Perf: Cold startup ready in %1 ms (RSS: %2 MB).")
+	LOG(("TeleJet Perf: Cold startup ready in %1 ms (WS: %2 MB, Commit: %3 MB, Threads: %4).")
 		.arg(_startupMs)
-		.arg(CurrentProcessMemoryBytes() / (1024.0 * 1024.0), 0, 'f', 1));
+		.arg(CurrentProcessMemoryBytes() / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(CurrentProcessCommitBytes() / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(CurrentProcessThreadCount()));
 }
 
 int64 PerformanceManager::startupDurationMs() const {
@@ -167,11 +357,23 @@ int64 PerformanceManager::startupDurationMs() const {
 }
 
 void PerformanceManager::applyPerformanceProfile(bool persist) {
-	const auto profile = Settings::Instance().performanceProfile();
-	const auto flags = PowerSavingFlagsForProfile(profile);
-	PowerSaving::Set(flags);
-	if (persist) {
+	const auto &settings = Settings::Instance();
+	const auto profile = settings.performanceProfile();
+	const auto flags = PowerSavingFlagsForProfile(
+		profile,
+		settings.smoothUiAnimations());
+	if (PowerSaving::Current() != flags) {
+		PowerSaving::Set(flags);
+		if (persist) {
+			Core::App().saveSettingsDelayed();
+		}
+	} else if (persist) {
 		Core::App().saveSettingsDelayed();
+	}
+
+	QPixmapCache::setCacheLimit(settings.pixmapCacheLimitKb());
+	if (const auto pool = QThreadPool::globalInstance()) {
+		pool->setMaxThreadCount(std::max(settings.maxWorkerThreads(), 2));
 	}
 }
 
@@ -253,25 +455,71 @@ int PerformanceManager::sweepInactiveHistories(int maxKeep) {
 	return unloaded;
 }
 
+int PerformanceManager::clearAllCachedChatThemes() {
+	auto cleared = 0;
+	Core::App().enumerateWindows([&](not_null<Window::Controller*> w) {
+		if (const auto controller = w->sessionController()) {
+			controller->clearCachedChatThemes();
+			++cleared;
+		}
+	});
+	return cleared;
+}
+
 void PerformanceManager::runBackgroundTrim() {
 	if (!Settings::Instance().backgroundMemoryTrim()) {
 		return;
 	}
 	const auto hidden = allWindowsHiddenOrMinimized();
-	const auto result = trimNow(hidden);
-	const auto beforeMb = result.beforeBytes / (1024.0 * 1024.0);
-	const auto afterMb = result.afterBytes / (1024.0 * 1024.0);
-	LOG(("TeleJet Perf: Background trim (%1): %2 MB -> %3 MB, unloaded %4 histories, %5 heavy views.")
+	// Only trim OS working set when all windows are hidden/minimized to prevent
+	// soft page-fault stalls when switching back to a visible window on a 2nd monitor.
+	const auto result = trimNow(
+		hidden,
+		hidden,
+		hidden ? 1 : -1);
+	LOG(("TeleJet Perf: Background trim (%1): WS %2 MB -> %3 MB, Commit %4 MB -> %5 MB, unloaded %6 histories, %7 heavy views.")
 		.arg(hidden ? u"hidden"_q : u"inactive"_q)
-		.arg(beforeMb, 0, 'f', 1)
-		.arg(afterMb, 0, 'f', 1)
+		.arg(result.beforeBytes / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(result.afterBytes / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(result.beforeCommitBytes / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(result.afterCommitBytes / (1024.0 * 1024.0), 0, 'f', 1)
 		.arg(result.unloadedHistories)
 		.arg(result.unloadedHeavyViews));
+}
+
+void PerformanceManager::checkMemoryWatchdog() {
+	const auto &settings = Settings::Instance();
+	if (!settings.memoryWatchdog()) {
+		return;
+	}
+	const auto now = crl::now();
+	if (_lastWatchdogTrim && (now - _lastWatchdogTrim < kWatchdogCooldownMs)) {
+		return;
+	}
+	const auto limitBytes = uint64(settings.memoryWatchdogLimitMb())
+		* 1024ULL
+		* 1024ULL;
+	const auto commitBytes = CurrentProcessCommitBytes();
+	if (commitBytes <= limitBytes) {
+		return;
+	}
+	_lastWatchdogTrim = now;
+	// Soft C++ heap trim only (no OS working-set drop) for zero-stutter active UX.
+	const auto result = trimNow(false, false);
+	LOG(("TeleJet Perf: Watchdog commit trim (limit %1 MB): Commit %2 MB -> %3 MB, WS %4 MB -> %5 MB, unloaded %6 histories.")
+		.arg(settings.memoryWatchdogLimitMb())
+		.arg(result.beforeCommitBytes / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(result.afterCommitBytes / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(result.beforeBytes / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(result.afterBytes / (1024.0 * 1024.0), 0, 'f', 1)
+		.arg(result.unloadedHistories));
 }
 
 MemoryStats PerformanceManager::collectStats() const {
 	auto stats = MemoryStats{
 		.residentBytes = CurrentProcessMemoryBytes(),
+		.commitBytes = CurrentProcessCommitBytes(),
+		.threadCount = CurrentProcessThreadCount(),
 		.startupMs = _startupMs,
 	};
 	if (Core::App().domain().started()) {
@@ -287,28 +535,40 @@ MemoryStats PerformanceManager::collectStats() const {
 	return stats;
 }
 
-TrimResult PerformanceManager::trimNow(bool unloadHeavyViews) {
+TrimResult PerformanceManager::trimNow(
+		bool unloadHeavyViews,
+		bool includeOsWorkingSet,
+		int maxHistoriesOverride) {
 	auto result = TrimResult{
 		.beforeBytes = CurrentProcessMemoryBytes(),
+		.beforeCommitBytes = CurrentProcessCommitBytes(),
 	};
 	const auto &settings = Settings::Instance();
 	if (Core::App().domain().started()) {
-		if (settings.autoUnloadInactiveHistories()) {
-			result.unloadedHistories = sweepInactiveHistories(
-				settings.maxCachedHistories());
+		if (settings.autoUnloadInactiveHistories() || maxHistoriesOverride >= 0) {
+			const auto maxKeep = (maxHistoriesOverride >= 0)
+				? maxHistoriesOverride
+				: settings.maxCachedHistories();
+			result.unloadedHistories = sweepInactiveHistories(maxKeep);
 		}
-		if (unloadHeavyViews) {
-			for (const auto &account : Core::App().domain().orderedAccounts()) {
-				if (!account->sessionExists()) {
-					continue;
-				}
-				result.unloadedHeavyViews
-					+= account->session().data().unloadAllHeavyViewParts();
+		for (const auto &account : Core::App().domain().orderedAccounts()) {
+			if (!account->sessionExists()) {
+				continue;
 			}
+			auto &data = account->session().data();
+			if (unloadHeavyViews) {
+				result.unloadedHeavyViews += data.unloadAllHeavyViewParts();
+			}
+			data.purgeScheduledCaches();
 		}
 	}
-	TrimOsMemory();
+	result.clearedChatThemes = clearAllCachedChatThemes();
+	TrimHeapMemory();
+	if (includeOsWorkingSet) {
+		TrimOsWorkingSet();
+	}
 	result.afterBytes = CurrentProcessMemoryBytes();
+	result.afterCommitBytes = CurrentProcessCommitBytes();
 	return result;
 }
 

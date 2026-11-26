@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/call_delayed.h"
 #include "base/timer.h"
 #include "base/network_reachability.h"
+#include "telejet/telejet_settings.h"
 #include "test/test_rpc_retry.h"
 
 namespace MTP {
@@ -325,7 +326,10 @@ Instance::Private::Private(
 , _proxySettings(Core::App().settings().proxy()) {
 	Expects(_config != nullptr);
 
-	const auto idealThreadPoolSize = QThread::idealThreadCount();
+	// TeleJet: Cap MTP file session threads to avoid spawning 32+ idle threads per account.
+	const auto idealThreadPoolSize = std::min(
+		QThread::idealThreadCount(),
+		TeleJet::Settings::Instance().maxMtpFileThreads());
 	_fileSessionThreads.resize(2 * std::max(idealThreadPoolSize / 2, 1));
 
 	details::unpaused(

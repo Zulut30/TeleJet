@@ -137,9 +137,16 @@ jobs:
           ) else (
             set "API_ARGS=-D TDESKTOP_API_TEST=ON"
           )
+          set "LINKER_ARGS="
+          if exist "C:\Program Files\LLVM\bin\lld-link.exe" (
+            echo Using LLVM lld-link for fast low-memory linking
+            set "PATH=C:\Program Files\LLVM\bin;%PATH%"
+            set "LINKER_ARGS=-D CMAKE_LINKER_TYPE=LLD"
+          )
           call %TBUILD%\TeleJet\Telegram\configure.bat ^
             -G "Ninja Multi-Config" ^
             %API_ARGS% ^
+            %LINKER_ARGS% ^
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} ^
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON ^
@@ -249,15 +256,22 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install ccache
+      - name: Install tools and generate Linux Dockerfile
         run: |
           sudo apt-get update
           sudo apt-get install -y ccache
+          curl -sSL https://install.python-poetry.org | python3 -
+          export PATH="$HOME/.local/bin:$PATH"
+          cd Telegram/build/docker/centos_env
+          poetry install
+          DOCKERFILE=$(DEBUG= LTO= poetry run gen_dockerfile)
+          echo "$DOCKERFILE" > Dockerfile
+          rm -rf __pycache__
 
       - name: Free disk space
         uses: jlumbroso/free-disk-space@main
         with:
-          tool-cache: true
+          preinstalled-runtimes: true
 
       - name: Set up Docker Buildx
         id: setup-buildx

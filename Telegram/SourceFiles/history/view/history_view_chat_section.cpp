@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/bot_keyboard.h"
 #include "chat_helpers/message_field.h"
 #include "chat_helpers/tabbed_selector.h"
+#include "telejet/telejet_smooth_scroll.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
 #include "core/mime_type.h"
@@ -535,6 +536,8 @@ ChatWidget::ChatWidget(
 	}, lifetime());
 
 	_scroll->setHandleTouch(false);
+	// TeleJet: 120Hz smooth wheel scrolling for threads/comments/sublists.
+	TeleJet::InstallSmoothScroll(_scroll.get());
 	_inner = _scroll->setOwnedWidget(object_ptr<ListWidget>(
 		this,
 		&controller->session(),

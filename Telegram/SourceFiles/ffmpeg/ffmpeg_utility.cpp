@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/algorithm.h"
 #include "base/options.h"
 #include "logs.h"
+#include "telejet/telejet_settings.h"
 
 #if !defined Q_OS_WIN && !defined Q_OS_MACOS
 #include "base/platform/linux/base_linux_library.h"
@@ -525,11 +526,25 @@ CodecPointer MakeCodecPointer(CodecDescriptor descriptor) {
 		context->max_pixels = MaxPixelsForAreaLimit(
 			descriptor.videoMaxArea);
 	}
+	// TeleJet: Bound FFmpeg decoder threads & frame buffers per decoder.
 	if (OptionFFmpegMultiThread.value()) {
+		const auto configured = OptionFFmpegThreadCount.value();
+		auto threads = configured;
+		if (configured <= 0
+			&& TeleJet::Settings::Instance().limitWorkerThreads()) {
+			const auto isSmallVideo = (context->codec_type == AVMEDIA_TYPE_VIDEO)
+				&& (context->width > 0)
+				&& (context->height > 0)
+				&& (int64(context->width) * context->height <= 512 * 512);
+			threads = (context->codec_type != AVMEDIA_TYPE_VIDEO || isSmallVideo)
+				? 1
+				: TeleJet::Settings::Instance().maxFfmpegThreads();
+		}
+		context->thread_count = threads;
 		av_opt_set_int(
 			context,
 			"threads",
-			OptionFFmpegThreadCount.value(),
+			threads,
 			0);
 	}
 	av_opt_set_int(context, "refcounted_frames", 1, 0);

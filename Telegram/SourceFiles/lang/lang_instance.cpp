@@ -301,9 +301,68 @@ void Instance::reset(const Language &data) {
 		_values[i] = GetOriginalValue(ushort(i));
 	}
 	ranges::fill(_nonDefaultSet, 0);
+	applyTeleJetLocalization();
 	updateChoosingStickerReplacement();
 
 	_idChanges.fire_copy(_id);
+}
+
+void Instance::applyTeleJetLocalization() {
+	if (_derived) {
+		return;
+	}
+	const auto isRussianCode = [](const QString &code) {
+		return code.startsWith(u"ru"_q, Qt::CaseInsensitive);
+	};
+	const auto isRussian = isRussianCode(_id)
+		|| isRussianCode(baseId())
+		|| isRussianCode(_pluralId);
+	if (!isRussian) {
+		return;
+	}
+	const auto set = [&](ushort key, QString value) {
+		if (key < _values.size() && !_nonDefaultSet[key]) {
+			_values[key] = std::move(value);
+		}
+	};
+	set(tr::lng_telejet_settings_title.base, u"TeleJet"_q);
+	set(tr::lng_telejet_perf_section.base, u"Движок производительности"_q);
+	set(tr::lng_telejet_perf_profile.base, u"Профиль производительности"_q);
+	set(tr::lng_telejet_perf_profile_ultra.base, u"Ультра (макс. скорость + плавный UI)"_q);
+	set(tr::lng_telejet_perf_profile_turbo.base, u"Турбо (баланс)"_q);
+	set(tr::lng_telejet_perf_profile_native.base, u"Стандарт (все эффекты)"_q);
+	set(tr::lng_telejet_smooth_animations.base, u"Лёгкие плавные анимации интерфейса"_q);
+	set(tr::lng_telejet_smooth_scroll.base, u"Плавная прокрутка колёсиком (120 Гц)"_q);
+	set(tr::lng_telejet_perf_profile_about.base, u"Режимы «Турбо» и «Ультра» отключают тяжёлые видеостикеры, видео-эмодзи и полноэкранные эффекты ради минимальной нагрузки на ЦП и ОЗУ, сохраняя лёгкие плавные переходы интерфейса и прокрутку 120 Гц."_q);
+	set(tr::lng_telejet_memory_section.base, u"Память и запуск"_q);
+	set(tr::lng_telejet_memory_usage.base, u"ОЗУ (активно / Commit)"_q);
+	set(tr::lng_telejet_threads.base, u"Активные потоки"_q);
+	set(tr::lng_telejet_memory_caches.base, u"Чатов в памяти / тяжёлых медиа"_q);
+	set(tr::lng_telejet_startup_time.base, u"Время холодного запуска"_q);
+	set(tr::lng_telejet_trim_now.base, u"Оптимизировать и очистить ОЗУ"_q);
+	set(tr::lng_telejet_bg_trim.base, u"Автоочистка ОЗУ в фоне"_q);
+	set(tr::lng_telejet_limit_threads.base, u"Ограничить потоки фоновых задач и видео"_q);
+	set(tr::lng_telejet_memory_watchdog.base, u"Активный контроль лимита ОЗУ"_q);
+	set(tr::lng_telejet_lru_histories.base, u"Автовыгрузка неактивных чатов (LRU)"_q);
+	set(tr::lng_telejet_preload_pages.base, u"Предзагрузка медиа за экраном"_q);
+	set(tr::lng_telejet_preload_0.base, u"0 (только экран)"_q);
+	set(tr::lng_telejet_preload_1.base, u"1 экран (баланс)"_q);
+	set(tr::lng_telejet_preload_2.base, u"2 экрана (стандарт)"_q);
+	set(tr::lng_telejet_defer_startup.base, u"Ускоренный отложенный запуск"_q);
+	set(tr::lng_telejet_hide_sponsored.base, u"Скрывать рекламные сообщения"_q);
+	set(tr::lng_telejet_hide_stories.base, u"Скрыть панель историй (режим фокуса)"_q);
+	set(tr::lng_telejet_memory_about.base, u"TeleJet ограничивает пулы фоновых потоков и видеодекодеров, следит за лимитом памяти Commit, выгружает неактивные чаты и возвращает свободную память системе при сворачивании."_q);
+	set(tr::lng_telejet_privacy_section.base, u"Приватность и режим призрака"_q);
+	set(tr::lng_telejet_ghost_mode.base, u"Включить режим призрака"_q);
+	set(tr::lng_telejet_ghost_no_read.base, u"Не отправлять статус прочтения"_q);
+	set(tr::lng_telejet_ghost_no_typing.base, u"Не показывать набор текста и запись"_q);
+	set(tr::lng_telejet_ghost_no_online.base, u"Не отправлять статус «в сети»"_q);
+	set(tr::lng_telejet_ghost_about.base, u"В режиме призрака просмотр чатов не отмечает сообщения прочитанными автоматически. Ручная кнопка «Отметить как прочитанное» продолжает работать."_q);
+	set(tr::lng_telejet_about_section.base, u"О TeleJet"_q);
+	set(tr::lng_telejet_about_version.base, u"Версия TeleJet"_q);
+	set(tr::lng_telejet_about_policy_active.base, u"Корпоративная политика активна"_q);
+	set(tr::lng_telejet_policy_enforced.base, u"Применена"_q);
+	set(tr::lng_telejet_about_github.base, u"Исходный код на GitHub"_q);
 }
 
 QString Instance::systemLangCode() const {
@@ -546,6 +605,7 @@ void Instance::fillFromSerialized(
 	for (auto i = 0, count = nonDefaultValuesCount * 2; i != count; i += 2) {
 		applyValue(nonDefaultStrings[i], nonDefaultStrings[i + 1]);
 	}
+	applyTeleJetLocalization();
 	updatePluralRules();
 	updateChoosingStickerReplacement();
 
@@ -698,8 +758,10 @@ void Instance::applyDifferenceToMe(
 		});
 	}
 	if (!_derived) {
+		applyTeleJetLocalization();
 		_updated.fire({});
 	} else {
+		_derived->applyTeleJetLocalization();
 		_derived->_updated.fire({});
 	}
 }
