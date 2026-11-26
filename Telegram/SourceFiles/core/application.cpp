@@ -87,6 +87,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_databases.h"
 #include "storage/storage_folder_archive.h"
 #include "storage/localstorage.h"
+#include "telejet/telejet_performance.h"
+#include "telejet/telejet_settings.h"
 #include "payments/payments_checkout_process.h"
 #include "tgw/tgw_runtime.h"
 #include "export/export_manager.h"
@@ -100,6 +102,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "boxes/abstract_box.h"
 #include "boxes/keys_legend.h"
+#include "base/call_delayed.h"
 #include "base/qthelp_regex.h"
 #include "base/qthelp_url.h"
 #include "boxes/premium_limits_box.h"
@@ -187,6 +190,7 @@ Application::Application()
 , _langCloudManager(std::make_unique<Lang::CloudManager>(langpack()))
 , _emojiKeywords(std::make_unique<ChatHelpers::EmojiKeywords>())
 , _tray(std::make_unique<Tray>())
+, _teleJetPerformance(std::make_unique<TeleJet::PerformanceManager>())
 , _setupEmailLock(false)
 , _autoLockTimer([=] { checkAutoLock(); }) {
 	Ui::Integration::Set(&_private->uiIntegration);
@@ -313,11 +317,15 @@ Application::~Application() {
 }
 
 void Application::run() {
+	// TeleJet: Measure cold startup latency from run() entry to first window show.
+	const auto teleJetStartupBegin = crl::now();
+
 	// Depends on OpenSSL on macOS, so on ThirdParty::start().
 	// Depends on notifications settings.
 	_notifications = std::make_unique<Window::Notifications::System>();
 
 	startLocalStorage();
+	_teleJetPerformance->start();
 
 	style::SetCustomFont(settings().customFontFamily());
 	style::internal::StartFonts();
@@ -354,14 +362,29 @@ void Application::run() {
 	Ui::InitTextOptions();
 	Ui::StartCachedCorners();
 	Ui::Emoji::Init();
-	Ui::PreloadTextSpoilerMask(_lifetime);
+	// TeleJet: Skip eager spoiler particle mask generation when spoiler animations are disabled.
+	if (!PowerSaving::On(PowerSaving::kChatSpoiler)) {
+		Ui::PreloadTextSpoilerMask(_lifetime);
+	}
 	startShortcuts();
 	startEmojiImageLoader();
 	startSystemDarkModeViewer();
 	Media::Player::start(_audio.get());
-	Media::Encode::ClearStaleTempFiles();
-	Storage::ClearStaleArchiveFiles();
-	Webview::ClearStaleTemporaryStorage();
+	// TeleJet: Defer non-critical disk maintenance off the cold-startup critical path.
+	if (TeleJet::Settings::Instance().deferStartupMaintenance()) {
+		base::call_delayed(crl::time(2500), this, [] {
+			Media::Encode::ClearStaleTempFiles();
+			Storage::ClearStaleArchiveFiles();
+			Webview::ClearStaleTemporaryStorage();
+			crl::async([] {
+				QMimeDatabase().mimeTypeForName(u"text/plain"_q);
+			});
+		});
+	} else {
+		Media::Encode::ClearStaleTempFiles();
+		Storage::ClearStaleArchiveFiles();
+		Webview::ClearStaleTemporaryStorage();
+	}
 
 	if (MediaControlsManager::Supported()) {
 		_mediaControlsManager = std::make_unique<MediaControlsManager>();
@@ -393,7 +416,9 @@ void Application::run() {
 	DEBUG_LOG(("Application Info: starting app..."));
 
 	// Create mime database, so it won't be slow later.
-	QMimeDatabase().mimeTypeForName(u"text/plain"_q);
+	if (!TeleJet::Settings::Instance().deferStartupMaintenance()) {
+		QMimeDatabase().mimeTypeForName(u"text/plain"_q);
+	}
 
 	// Check now to avoid re-entrance later.
 	[[maybe_unused]] const auto &webviewAvailability
@@ -457,6 +482,7 @@ void Application::run() {
 
 	DEBUG_LOG(("Application Info: showing."));
 	_lastActivePrimaryWindow->finishFirstShow();
+	_teleJetPerformance->recordStartupDuration(crl::now() - teleJetStartupBegin);
 
 	if (!_lastActivePrimaryWindow->locked() && cStartToSettings()) {
 		_lastActivePrimaryWindow->showSettings();
@@ -1112,6 +1138,7 @@ void Application::checkLocalTime() {
 }
 
 void Application::handleAppActivated() {
+	_teleJetPerformance->handleAppActivated();
 	checkLocalTime();
 	if (_lastActiveWindow) {
 		_lastActiveWindow->updateIsActiveFocus();
@@ -1119,6 +1146,7 @@ void Application::handleAppActivated() {
 }
 
 void Application::handleAppDeactivated() {
+	_teleJetPerformance->handleAppDeactivated();
 	enumerateWindows([&](not_null<Window::Controller*> w) {
 		w->updateIsActiveBlur();
 	});
@@ -2220,7 +2248,7 @@ void Application::RegisterUrlScheme() {
 		.arguments = arguments,
 		.protocol = u"tg"_q,
 		.protocolName = u"Telegram Link"_q,
-		.shortAppName = u"tdesktop"_q,
+		.shortAppName = u"telejet"_q,
 		.longAppName = QCoreApplication::applicationName(),
 		.displayAppName = AppName.utf16(),
 		.displayAppDescription = AppName.utf16(),
@@ -2231,7 +2259,7 @@ void Application::RegisterUrlScheme() {
 		.arguments = arguments,
 		.protocol = u"tonsite"_q,
 		.protocolName = u"TonSite Link"_q,
-		.shortAppName = u"tdesktop"_q,
+		.shortAppName = u"telejet"_q,
 		.longAppName = QCoreApplication::applicationName(),
 		.displayAppName = AppName.utf16(),
 		.displayAppDescription = AppName.utf16(),
@@ -2242,7 +2270,7 @@ void Application::RegisterUrlScheme() {
 		.arguments = arguments,
 		.protocol = u"ton"_q,
 		.protocolName = u"Ton Link"_q,
-		.shortAppName = u"tdesktop"_q,
+		.shortAppName = u"telejet"_q,
 		.longAppName = QCoreApplication::applicationName(),
 		.displayAppName = AppName.utf16(),
 		.displayAppDescription = AppName.utf16(),

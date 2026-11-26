@@ -2704,6 +2704,18 @@ void Session::unloadHeavyViewParts(
 	}
 }
 
+int Session::unloadAllHeavyViewParts() {
+	const auto count = int(_heavyViewParts.size());
+	for (const auto &view : base::take(_heavyViewParts)) {
+		view->unloadHeavyPart();
+	}
+	return count;
+}
+
+int Session::heavyViewPartsCount() const {
+	return int(_heavyViewParts.size());
+}
+
 void Session::registerShownSpoiler(not_null<ViewElement*> view) {
 	_shownSpoilers.emplace(view);
 }

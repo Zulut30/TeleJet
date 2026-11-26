@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_helpers.h"
 #include "iv/iv_rich_page.h"
 #include "main/main_session.h"
+#include "telejet/telejet_settings.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -179,6 +180,66 @@ void Histories::unloadAll() {
 	}
 }
 
+int Histories::loadedHistoriesCount() const {
+	auto count = 0;
+	for (const auto &[peerId, history] : _map) {
+		if (!history->blocks.empty()) {
+			++count;
+		}
+	}
+	return count;
+}
+
+int Histories::unloadInactive(
+		const base::flat_set<not_null<History*>> &keep,
+		const base::flat_map<PeerId, crl::time> &lastTouched,
+		int maxKeep) {
+	struct Candidate {
+		not_null<History*> history;
+		crl::time touched = 0;
+	};
+	auto candidates = std::vector<Candidate>();
+	auto totalLoaded = 0;
+	for (const auto &[peerId, historyPtr] : _map) {
+		const auto history = historyPtr.get();
+		if (history->blocks.empty()) {
+			continue;
+		}
+		++totalLoaded;
+		if (keep.contains(history)) {
+			continue;
+		}
+		// Never unload a history with active network requests or pending sending messages.
+		const auto stateIt = _states.find(history);
+		if (stateIt != end(_states)
+			&& (!stateIt->second.sent.empty()
+				|| !stateIt->second.postponed.empty())) {
+			continue;
+		}
+		const auto hasSending = ranges::any_of(
+			history->clientSideMessages(),
+			[](not_null<HistoryItem*> item) { return item->isSending(); });
+		if (hasSending) {
+			continue;
+		}
+		const auto touchedIt = lastTouched.find(peerId);
+		candidates.push_back({
+			.history = history,
+			.touched = (touchedIt != end(lastTouched)) ? touchedIt->second : 0,
+		});
+	}
+	const auto toUnload = totalLoaded - std::max(maxKeep, 0);
+	if (toUnload <= 0 || candidates.empty()) {
+		return 0;
+	}
+	ranges::sort(candidates, ranges::less(), &Candidate::touched);
+	const auto count = std::min<int>(toUnload, int(candidates.size()));
+	for (auto i = 0; i < count; ++i) {
+		candidates[i].history->clear(History::ClearType::Unload);
+	}
+	return count;
+}
+
 void Histories::clearAll() {
 	_map.clear();
 }
@@ -262,6 +323,11 @@ void Histories::readInboxTill(
 		MsgId tillId,
 		bool force) {
 	Expects(IsServerMsgId(tillId) || (!tillId && !force));
+
+	// TeleJet: Ghost Mode prevents automatic read receipts while preserving explicit "Mark as read" (force=true).
+	if (!force && TeleJet::Settings::Instance().ghostDontSendRead()) {
+		return;
+	}
 
 	DEBUG_LOG(("Reading: readInboxTill %1, force %2."
 		).arg(tillId.bare

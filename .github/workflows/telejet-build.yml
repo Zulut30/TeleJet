@@ -1,0 +1,365 @@
+name: TeleJet Build & Release
+
+on:
+  push:
+    branches:
+      - dev
+      - main
+    tags:
+      - 'v*'
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'changelog.txt'
+      - 'LEGAL'
+      - 'LICENSE'
+  pull_request:
+    branches:
+      - dev
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'CMake build configuration'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+
+permissions:
+  contents: write
+
+concurrency:
+  group: telejet-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+  BUILD_CONFIG: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type || (startsWith(github.ref, 'refs/tags/') && 'Release' || 'Release') }}
+
+jobs:
+  windows-x64:
+    name: Windows x64 (${{ env.BUILD_CONFIG }})
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Free disk space
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare build directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Checkout TeleJet
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\TeleJet
+
+      - name: Compute dependency cache key
+        shell: bash
+        run: |
+          DOCPATH=$TBUILD/TeleJet/docs/building-win.md
+          SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> $GITHUB_ENV
+          echo "$(sha256sum "$TBUILD/TeleJet/$PREPARE_PATH" | awk '{ print $1 }')" > CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "${{ env.BUILD_CONFIG }}" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
+          git config --global user.email "ci@telejet.local"
+          git config --global user.name "TeleJet CI"
+
+      - name: Initialize MSVC 14.44 x64
+        uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: Configure NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: telejet-win-thirdparty-${{ env.CACHE_KEY }}
+          restore-keys: telejet-win-thirdparty-
+
+      - name: Restore Libraries cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: telejet-win64-libs-${{ env.CACHE_KEY }}
+          restore-keys: telejet-win64-libs-
+
+      - name: Prepare Windows dependencies
+        run: |
+          set SKIP_DUMPSYMS=1
+          set CARGO_INCREMENTAL=0
+          if /I "${{ env.BUILD_CONFIG }}"=="Debug" (
+            %TBUILD%\TeleJet\Telegram\build\prepare\win.bat skip-release silent
+          ) else (
+            %TBUILD%\TeleJet\Telegram\build\prepare\win.bat silent
+          )
+
+      - name: Prune intermediate dependency objects
+        shell: bash
+        run: |
+          find "$LibrariesPath" '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*' ')' -type f ')' -o -empty ')' -delete
+
+      - name: Configure and build TeleJet (Windows x64)
+        env:
+          API_ID: ${{ secrets.TELEJET_API_ID }}
+          API_HASH: ${{ secrets.TELEJET_API_HASH }}
+        run: |
+          set "PATH=%TBUILD%\ThirdParty\python\Scripts;%PATH%"
+          cd %TBUILD%\TeleJet\Telegram
+          if defined API_ID (
+            set "API_ARGS=-D TDESKTOP_API_ID=%API_ID% -D TDESKTOP_API_HASH=%API_HASH%"
+          ) else (
+            set "API_ARGS=-D TDESKTOP_API_TEST=ON"
+          )
+          call %TBUILD%\TeleJet\Telegram\configure.bat ^
+            -G "Ninja Multi-Config" ^
+            %API_ARGS% ^
+            -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON ^
+            -D DESKTOP_APP_ENABLE_LTO=OFF
+          cmake --build ..\out --config ${{ env.BUILD_CONFIG }} --target Telegram --parallel
+
+      - name: Package Windows artifact
+        shell: pwsh
+        run: |
+          $outDir = "$env:TBUILD\TeleJet\out\$env:BUILD_CONFIG"
+          $pkgDir = "$env:GITHUB_WORKSPACE\dist-win64"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          Copy-Item "$outDir\TeleJet.exe" "$pkgDir\TeleJet.exe"
+          Compress-Archive -Path "$pkgDir\*" -DestinationPath "$env:GITHUB_WORKSPACE\TeleJet-Windows-x64.zip" -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeleJet-Windows-x64
+          path: TeleJet-Windows-x64.zip
+          retention-days: 14
+
+  macos:
+    name: macOS (${{ env.BUILD_CONFIG }})
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout TeleJet
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: TeleJet
+
+      - name: Install macOS build tools
+        run: |
+          brew update
+          brew install automake libtool meson nasm ninja pkg-config
+          sudo mdutil -a -i off || true
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Restore macOS Libraries cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}
+          restore-keys: telejet-macos-libs-
+
+      - name: Prepare macOS dependencies
+        run: |
+          if [ "${{ env.BUILD_CONFIG }}" = "Debug" ]; then
+            ./TeleJet/Telegram/build/prepare/mac.sh skip-release silent
+          else
+            ./TeleJet/Telegram/build/prepare/mac.sh silent
+          fi
+
+      - name: Prune intermediate dependency objects
+        run: |
+          find Libraries '(' '(' ! '(' -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -perm +111 ')' -type f ')' -o -empty ')' -delete
+
+      - name: Configure and build TeleJet (macOS)
+        env:
+          API_ID: ${{ secrets.TELEJET_API_ID }}
+          API_HASH: ${{ secrets.TELEJET_API_HASH }}
+        run: |
+          cd TeleJet/Telegram
+          if [ -n "$API_ID" ] && [ -n "$API_HASH" ]; then
+            API_ARGS="-D TDESKTOP_API_ID=$API_ID -D TDESKTOP_API_HASH=$API_HASH"
+          else
+            API_ARGS="-D TDESKTOP_API_TEST=ON"
+          fi
+          ./configure.sh \
+            -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
+            -D CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
+            -D DESKTOP_APP_ENABLE_LTO=OFF \
+            $API_ARGS
+          cmake --build ../out --config ${{ env.BUILD_CONFIG }} --target Telegram --parallel
+
+      - name: Package macOS artifact
+        run: |
+          cd TeleJet/out/${{ env.BUILD_CONFIG }}
+          ditto -c -k --sequesterRsrc --keepParent TeleJet.app "$GITHUB_WORKSPACE/TeleJet-macOS.zip"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeleJet-macOS
+          path: TeleJet-macOS.zip
+          retention-days: 14
+
+  linux-x64:
+    name: Linux x64 (${{ env.BUILD_CONFIG }})
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_TAG: telejet:centos_env
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+    steps:
+      - name: Checkout TeleJet
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install ccache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+
+      - name: Set up Docker Buildx
+        id: setup-buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Restore Linux Docker cache
+        id: cache-libs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/.buildx-cache
+            ${{ runner.temp }}/.mount-cache
+          key: telejet-linux-libs-${{ hashFiles('Telegram/build/docker/centos_env/**') }}
+          restore-keys: telejet-linux-libs-
+
+      - name: Restore Docker cache mounts
+        uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          builder: ${{ steps.setup-buildx.outputs.name }}
+          cache-dir: ${{ runner.temp }}/.mount-cache
+          dockerfile: Telegram/build/docker/centos_env/Dockerfile
+          skip-extraction: ${{ steps.cache-libs.outputs.cache-hit }}
+
+      - name: Build Linux dependency image
+        uses: docker/build-push-action@v6
+        with:
+          context: Telegram/build/docker/centos_env
+          load: true
+          tags: ${{ env.IMAGE_TAG }}
+          cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
+          cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
+
+      - name: Rotate Buildx cache
+        run: |
+          rm -rf ${{ runner.temp }}/.buildx-cache
+          mv ${{ runner.temp }}/.buildx-cache{-new,}
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
+          restore-keys: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-
+
+      - name: Build TeleJet (Linux x64)
+        env:
+          API_ID: ${{ secrets.TELEJET_API_ID }}
+          API_HASH: ${{ secrets.TELEJET_API_HASH }}
+        run: |
+          mkdir -p "${{ env.CCACHE_DIR }}"
+          if [ -n "$API_ID" ] && [ -n "$API_HASH" ]; then
+            API_ARGS="-D TDESKTOP_API_ID=$API_ID -D TDESKTOP_API_HASH=$API_HASH"
+          else
+            API_ARGS="-D TDESKTOP_API_TEST=ON"
+          fi
+          docker run --rm \
+            -u $(id -u) \
+            -v "$PWD:/usr/src/tdesktop" \
+            -v "${{ env.CCACHE_DIR }}:/var/cache/ccache" \
+            -e CONFIG=${{ env.BUILD_CONFIG }} \
+            -e CCACHE_SLOPPINESS=pch_defines,time_macros \
+            ${{ env.IMAGE_TAG }} \
+            env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+            -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
+            -D DESKTOP_APP_ENABLE_LTO=OFF \
+            $API_ARGS
+
+      - name: Package Linux artifact
+        run: |
+          tar -czf "$GITHUB_WORKSPACE/TeleJet-Linux-x64.tar.gz" -C "out/${{ env.BUILD_CONFIG }}" TeleJet
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeleJet-Linux-x64
+          path: TeleJet-Linux-x64.tar.gz
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-x64, macos, linux-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd release-artifacts
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-artifacts/*

@@ -2172,6 +2172,13 @@ PRIVATE
     support/support_templates.h
     tde2e/tde2e_integration.cpp
     tde2e/tde2e_integration.h
+    telejet/telejet_performance.cpp
+    telejet/telejet_performance.h
+    telejet/telejet_settings.cpp
+    telejet/telejet_settings.h
+    telejet/telejet_settings_section.cpp
+    telejet/telejet_settings_section.h
+    telejet/telejet_version.h
     test/test_activation.cpp
     test/test_activation.h
     test/test_agent.cpp
@@ -2989,12 +2996,12 @@ if (build_macstore)
     )
 else()
     if (CMAKE_GENERATOR STREQUAL Xcode)
-        set(bundle_identifier "com.tdesktop.Telegram$<$<CONFIG:Debug>:Debug>")
+        set(bundle_identifier "io.github.zulut30.TeleJet$<$<CONFIG:Debug>:Debug>")
     else()
-        set(bundle_identifier "com.tdesktop.Telegram")
+        set(bundle_identifier "io.github.zulut30.TeleJet")
     endif()
     set(bundle_entitlements "Telegram.entitlements")
-    set(output_name "Telegram")
+    set(output_name "TeleJet")
 endif()
 
 if (CMAKE_GENERATOR STREQUAL Xcode)
@@ -3044,8 +3051,15 @@ target_compile_definitions(Telegram
 PRIVATE
     TDESKTOP_API_ID=${TDESKTOP_API_ID}
     TDESKTOP_API_HASH=${TDESKTOP_API_HASH}
-    G_LOG_DOMAIN="Telegram"
+    G_LOG_DOMAIN="TeleJet"
 )
+
+# TeleJet: Maximum Release performance & code-size optimization flags.
+# Note: /OPT:ICF is omitted so 16 GB CI runners stay well within linker RAM limits.
+if (MSVC)
+    target_compile_options(Telegram PRIVATE $<$<CONFIG:Release>:/Oi /Ot /Gw /Gy>)
+    target_link_options(Telegram PRIVATE $<$<CONFIG:Release>:/OPT:REF>)
+endif()
 
 get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if (APPLE

@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "media/stories/media_stories_post.h"
 #include "media/stories/media_stories_stealth.h"
+#include "telejet/telejet_settings.h"
 #include "ui/dynamic_image.h"
 #include "ui/dynamic_thumbnails.h"
 #include "ui/painter.h"
@@ -188,9 +189,15 @@ rpl::producer<Content> ContentForSession(
 			stories->sourcesChanged(list),
 			session->api().stories().uploadsChanges(),
 			session->appConfig().refreshed(),
-			stories->viewedSelfTillChanged()
+			stories->viewedSelfTillChanged(),
+			TeleJet::Settings::Instance().changes()
 		)) | rpl::on_next([=] {
-			consumer.put_next(state->next());
+			// TeleJet: Distraction-free mode hides Stories bar & avoids thumbnail work.
+			if (TeleJet::Settings::Instance().hideStories()) {
+				consumer.put_next(Content{});
+			} else {
+				consumer.put_next(state->next());
+			}
 		}, result);
 		return result;
 	};

@@ -56,6 +56,12 @@ public:
 	void applyPeerDialogs(const MTPmessages_PeerDialogs &dialogs);
 
 	void unloadAll();
+	// TeleJet: LRU inactive history unloading & count for memory management.
+	[[nodiscard]] int loadedHistoriesCount() const;
+	int unloadInactive(
+		const base::flat_set<not_null<History*>> &keep,
+		const base::flat_map<PeerId, crl::time> &lastTouched,
+		int maxKeep);
 	void clearAll();
 
 	void readInbox(not_null<History*> history);

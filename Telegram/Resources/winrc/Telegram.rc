@@ -60,11 +60,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Telegram FZ-LLC"
-            VALUE "FileDescription", "Telegram Desktop"
+            VALUE "CompanyName", "TeleJet Project"
+            VALUE "FileDescription", "TeleJet"
             VALUE "FileVersion", "7.4.6.0"
-            VALUE "LegalCopyright", "Copyright (C) 2014-2026"
-            VALUE "ProductName", "Telegram Desktop"
+            VALUE "LegalCopyright", "Copyright (C) 2014-2026 Telegram Desktop & TeleJet Contributors"
+            VALUE "ProductName", "TeleJet"
             VALUE "ProductVersion", "7.4.6.0"
         END
     END

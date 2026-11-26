@@ -110,6 +110,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/file_upload.h"
 #include "storage/storage_account.h"
 #include "support/support_helper.h"
+#include "telejet/telejet_performance.h"
 #include "ui/boxes/boost_box.h"
 #include "ui/boxes/calendar_box.h"
 #include "ui/boxes/collectible_info_box.h"
@@ -2550,6 +2551,8 @@ void SessionController::setActiveChatEntry(Dialogs::RowDescriptor row) {
 	}
 	_activeChatEntry = row;
 	if (nowHistory) {
+		// TeleJet: Track chat history LRU access for automatic inactive RAM unloading.
+		Core::App().teleJetPerformance().touchHistory(nowHistory);
 		nowHistory->setFakeUnreadWhileOpened(true);
 		if (const auto channel = nowHistory->peer->asChannel()
 			; channel && !channel->isForum()) {

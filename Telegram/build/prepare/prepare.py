@@ -1210,6 +1210,7 @@ winarm:
     SET "ARCH_PARAM=--arch=aarch64"
 win:
 depends:patches/build_ffmpeg_win.sh
+    python -c "p='configure'; s=open(p,'rb').read().replace(bytes([94])+b'Microsoft', b'Microsoft'); open(p,'wb').write(s)"
     bash --login ../patches/build_ffmpeg_win.sh
 mac:
     export PKG_CONFIG_PATH=$USED_PREFIX/lib/pkgconfig

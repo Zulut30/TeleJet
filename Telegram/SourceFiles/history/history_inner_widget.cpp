@@ -105,6 +105,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_sponsored.h"
 #include "menu/menu_timecode_action.h"
 #include "payments/payments_reaction_process.h"
+#include "telejet/telejet_settings.h"
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_scroll.h"
 #include "tgw/tgw_selection.h"
@@ -4700,7 +4701,11 @@ void HistoryInner::visibleAreaUpdated(int top, int bottom) {
 	}
 
 	// Unload lottie animations.
-	const auto pages = kUnloadHeavyPartsPages;
+	// TeleJet: Respect configurable off-screen preload page budget (0..2).
+	const auto pages = std::clamp(
+		TeleJet::Settings::Instance().preloadPages(),
+		0,
+		kUnloadHeavyPartsPages);
 	const auto from = _visibleAreaTop - pages * visibleAreaHeight;
 	const auto till = _visibleAreaBottom + pages * visibleAreaHeight;
 	session().data().unloadHeavyViewParts(_elementDelegate, from, till);

@@ -17,11 +17,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #define TDESKTOP_ALPHA_VERSION (0ULL)
 #endif // TDESKTOP_ALLOW_CLOSED_ALPHA
 
+// TeleJet: unique AppId and branding so TeleJet runs side-by-side with official Telegram Desktop.
 // used in Updater.cpp and Setup.iss for Windows
-constexpr auto AppId = "{53F49750-6209-4FBF-9CA8-7A333C87D1ED}"_cs;
-constexpr auto AppNameOld = "Telegram Win (Unofficial)"_cs;
-constexpr auto AppName = "Telegram Desktop"_cs;
-constexpr auto AppFile = "Telegram"_cs;
+constexpr auto AppId = "{A7E4C912-3B58-4D90-9F21-7C8A6D4E10B5}"_cs;
+constexpr auto AppNameOld = "TeleJet (Unofficial)"_cs;
+constexpr auto AppName = "TeleJet"_cs;
+constexpr auto AppFile = "TeleJet"_cs;
 constexpr auto AppVersion = 7004006;
 constexpr auto AppVersionStr = "7.4.6";
 constexpr auto AppBetaVersion = false;

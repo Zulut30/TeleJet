@@ -9475,4 +9475,35 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_story_music_add_to_saved" = "Add to Saved Messages";
 "lng_story_music_add_to_profile" = "Add to Profile";
 
+// TeleJet
+"lng_telejet_settings_title" = "TeleJet";
+"lng_telejet_perf_section" = "Performance Engine";
+"lng_telejet_perf_profile" = "Performance profile";
+"lng_telejet_perf_profile_ultra" = "Ultra (Max Speed)";
+"lng_telejet_perf_profile_turbo" = "Turbo (Balanced)";
+"lng_telejet_perf_profile_native" = "Native (Full Visuals)";
+"lng_telejet_perf_profile_about" = "Turbo disables heavy animations and trims idle RAM automatically. Ultra pushes minimum CPU/RAM footprint for maximum responsiveness.";
+"lng_telejet_memory_section" = "Memory & Startup";
+"lng_telejet_memory_usage" = "Current RAM usage";
+"lng_telejet_memory_caches" = "Loaded chats / heavy views";
+"lng_telejet_startup_time" = "Cold startup time";
+"lng_telejet_trim_now" = "Optimize & trim RAM now";
+"lng_telejet_bg_trim" = "Auto-trim RAM in background";
+"lng_telejet_lru_histories" = "Auto-unload inactive chats (LRU)";
+"lng_telejet_preload_pages" = "Off-screen media preload";
+"lng_telejet_defer_startup" = "Fast deferred startup";
+"lng_telejet_hide_sponsored" = "Hide sponsored messages";
+"lng_telejet_hide_stories" = "Hide Stories bar (Focus mode)";
+"lng_telejet_memory_about" = "TeleJet releases decoded off-screen media, clears pixmap caches, and returns freed heap memory to the OS when minimized or inactive.";
+"lng_telejet_privacy_section" = "Privacy & Ghost Mode";
+"lng_telejet_ghost_mode" = "Enable Ghost Mode";
+"lng_telejet_ghost_no_read" = "Don't send read receipts";
+"lng_telejet_ghost_no_typing" = "Don't send typing / recording status";
+"lng_telejet_ghost_no_online" = "Don't send online status";
+"lng_telejet_ghost_about" = "In Ghost Mode, viewing chats does not mark messages as read automatically. Explicit 'Mark as read' still works.";
+"lng_telejet_about_section" = "About TeleJet";
+"lng_telejet_about_version" = "TeleJet version";
+"lng_telejet_about_policy_active" = "Enterprise policy active";
+"lng_telejet_about_github" = "Source code on GitHub";
+
 // Keys finished

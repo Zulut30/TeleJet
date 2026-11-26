@@ -499,6 +499,9 @@ public:
 		not_null<HistoryView::ElementDelegate*> delegate,
 		int from,
 		int till);
+	// TeleJet: Global heavy view cleanup and live telemetry counter.
+	int unloadAllHeavyViewParts();
+	[[nodiscard]] int heavyViewPartsCount() const;
 
 	void registerShownSpoiler(not_null<ViewElement*> view);
 	void hideShownSpoilers();

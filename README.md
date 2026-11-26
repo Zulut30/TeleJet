@@ -1,104 +1,82 @@
-# [Telegram Desktop][telegram_desktop] – Official Messenger
+<p align="center">
+  <img src="Telegram/Resources/art/telejet_master_logo.png" alt="TeleJet Logo" width="160" />
+</p>
 
-This is the complete source code and the build instructions for the official [Telegram][telegram] messenger desktop client, based on the [Telegram API][telegram_api] and the [MTProto][telegram_proto] secure protocol.
+<h1 align="center">TeleJet</h1>
 
-[![Version](https://badge.fury.io/gh/telegramdesktop%2Ftdesktop.svg)](https://github.com/telegramdesktop/tdesktop/releases)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/Windows./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/MacOS./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Build Status](https://github.com/telegramdesktop/tdesktop/workflows/Linux./badge.svg)](https://github.com/telegramdesktop/tdesktop/actions)
-[![Built with Depot](https://img.shields.io/badge/Built%20with-Depot.dev-46A75A)](https://depot.dev)
+<p align="center">
+  <strong>High-performance, security-focused cross-platform fork of Telegram Desktop for business &amp; IT professionals.</strong><br/>
+  Native C++ / Qt for <b>Windows</b>, <b>macOS</b>, and <b>Linux</b>.
+</p>
 
-[![Preview of Telegram Desktop][preview_image]][preview_image_url]
+---
 
-The source code is published under GPLv3 with OpenSSL exception, the license is available [here][license].
+## Core Philosophy
 
-## Supported systems
+**TeleJet** is engineered on top of official [Telegram Desktop](https://github.com/telegramdesktop/tdesktop) (`v7.4.6`) with an uncompromising focus on **speed, low RAM footprint, zero telemetry, and operational security**, while keeping a clean isolated fork architecture (`Telegram/SourceFiles/telejet/`) for effortless upstream updates.
 
-The latest version is available for
+### Key Capabilities (Phase 1 — Foundation & Performance Core)
 
-* [Windows 7 and above (64 bit)](https://telegram.org/dl/desktop/win64) ([portable](https://telegram.org/dl/desktop/win64_portable))
-* [Windows 7 and above (32 bit)](https://telegram.org/dl/desktop/win) ([portable](https://telegram.org/dl/desktop/win_portable))
-* [macOS 10.13 and above](https://telegram.org/dl/desktop/mac)
-* [Linux static build for 64 bit](https://telegram.org/dl/desktop/linux)
-* [Snap](https://snapcraft.io/telegram-desktop)
-* [Flatpak](https://flathub.org/apps/details/org.telegram.desktop)
+- **Performance Profiles (`Ultra` / `Turbo` / `Native`)** — instant one-click presets in **Settings → TeleJet**:
+  - **Turbo (Default):** eliminates heavy GPU/CPU drains (chat effects, sticker/emoji autoplay, spoiler particle masks, animated chat backgrounds), caps off-screen preload pages, and enables background RAM trimming + LRU history unloading.
+  - **Ultra (Max Speed):** maximum responsiveness and minimal RAM/CPU footprint (`0` off-screen preload pages, 15s background trim, tight LRU history cap).
+  - **Native:** full Telegram animations while keeping fast deferred startup and OS memory trimming.
+- **Cross-Platform OS Memory Trimming Engine:**
+  - Automatically unloads off-screen heavy media views, clears `QPixmapCache`, and returns freed heap pages to the OS when minimized/inactive (`SetProcessWorkingSetSize` + `_heapmin` on Windows, `malloc_zone_pressure_relief` on macOS, `malloc_trim` on Linux).
+  - Live RAM usage, cold startup latency (ms), loaded chats/heavy views telemetry, and one-click **"Optimize & trim RAM now"** inside Settings.
+- **Safe LRU Inactive Chat Unloading:**
+  - Automatically unloads view blocks of inactive chat histories from RAM (protecting all open windows, migrated chats, pending outgoing messages, and active network requests).
+- **Fast Deferred Startup:**
+  - Moves stale temporary/archive/webview disk cleanup and MIME database warmup off the cold-startup critical path.
+- **Clean & Private by Default:**
+  - Runs completely side-by-side with official Telegram Desktop (unique AppId & profile directory).
+  - Crash report uploads and upstream auto-updater disabled at build time (`DESKTOP_APP_DISABLE_CRASH_REPORTS=ON`, `DESKTOP_APP_DISABLE_AUTOUPDATE=ON`).
+  - Sponsored messages skipped cleanly at the request layer (toggleable).
+  - **Ghost Mode:** granular control over outgoing read receipts (preserving explicit *Mark as read*), typing/recording indicators, and online status.
+  - **Enterprise Policy Support:** IT admins can deploy `tdata/telejet_policy.json` to enforce performance and security defaults.
 
-## Old system versions
+---
 
-Version **4.9.9** was the last that supports older systems
+## Roadmap
 
-* [macOS 10.12](https://updates.tdesktop.com/tmac/tsetup.4.9.9.dmg)
-* [Linux with glibc < 2.28 static build](https://updates.tdesktop.com/tlinux/tsetup.4.9.9.tar.xz)
+- **Phase 1 (Current):** Performance Engine, OS Memory Trimmer, LRU History Unloader, Deferred Startup, Ghost Mode, Rebranding & Cross-Platform CI (Win/macOS/Linux).
+- **Phase 2 (Security & Local Archive):** Encrypted local deleted/edited message history store, enhanced auto-lock & panic hotkey, phishing/attachment safety guardrails, hardware-enforced session hygiene.
+- **Phase 3 (Business & IT Productivity):** Command Palette (`Ctrl+K`), workspace profiles, compact density themes, MDM/Enterprise policy schema.
+- **Phase 4 (AI & Automation — BYOK):** Local/BYOK AI assistant (OpenAI / Anthropic / Gemini / Ollama) for thread summaries, translation, and draft replies with zero third-party middleware.
 
-Version **2.4.4** was the last that supports older systems
+---
 
-* [OS X 10.10 and 10.11](https://updates.tdesktop.com/tosx/tsetup-osx.2.4.4.dmg)
-* [Linux static build for 32 bit](https://updates.tdesktop.com/tlinux32/tsetup32.2.4.4.tar.xz)
+## Building Locally (Windows x64)
 
-Version **1.8.15** was the last that supports older systems
+### Prerequisites
+- Visual Studio 2022 / 2026 Build Tools with MSVC `14.44` (`-vcvars_ver=14.44`) & Windows SDK `10.0.26100.0`
+- Git, CMake, Python 3.10+
 
-* [Windows XP and Vista](https://updates.tdesktop.com/tsetup/tsetup.1.8.15.exe) ([portable](https://updates.tdesktop.com/tsetup/tportable.1.8.15.zip))
-* [OS X 10.8 and 10.9](https://updates.tdesktop.com/tmac/tsetup.1.8.15.dmg)
-* [OS X 10.6 and 10.7](https://updates.tdesktop.com/tmac32/tsetup32.1.8.15.dmg)
+### Build Steps
+```bat
+REM 1. Prepare ThirdParty & Libraries (one-time, cached in ..\ThirdParty and ..\Libraries\win64)
+set SKIP_DUMPSYMS=1
+Telegram\build\prepare\win.bat silent
 
-## Third-party
+REM 2. Configure & build Release binary (outputs out\Release\TeleJet.exe)
+tools\build_win64.cmd Release
+```
 
-* Qt 6 ([LGPL](http://doc.qt.io/qt-6/lgpl.html)) slightly patched
-* OpenSSL 3.2.1 ([Apache License 2.0](https://openssl-library.org/source/license/apache-license-2.0.txt))
-* WebRTC ([New BSD License](https://github.com/desktop-app/tg_owt/blob/master/LICENSE))
-* zlib ([zlib License](http://www.zlib.net/zlib_license.html))
-* LZMA SDK 9.20 ([public domain](http://www.7-zip.org/sdk.html))
-* liblzma ([public domain](http://tukaani.org/xz/))
-* Google Breakpad ([License](https://chromium.googlesource.com/breakpad/breakpad/+/master/LICENSE))
-* Google Crashpad ([Apache License 2.0](https://chromium.googlesource.com/crashpad/crashpad/+/master/LICENSE))
-* GYP ([BSD License](https://github.com/bnoordhuis/gyp/blob/master/LICENSE))
-* Ninja ([Apache License 2.0](https://github.com/ninja-build/ninja/blob/master/COPYING))
-* OpenAL Soft ([LGPL](https://github.com/kcat/openal-soft/blob/master/COPYING))
-* Opus codec ([BSD License](http://www.opus-codec.org/license/))
-* FFmpeg ([LGPL](https://www.ffmpeg.org/legal.html))
-* Guideline Support Library ([MIT License](https://github.com/Microsoft/GSL/blob/master/LICENSE))
-* Range-v3 ([Boost License](https://github.com/ericniebler/range-v3/blob/master/LICENSE.txt))
-* Open Sans font ([Apache License 2.0](http://www.apache.org/licenses/LICENSE-2.0.html))
-* Vazirmatn font ([SIL Open Font License 1.1](https://github.com/rastikerdar/vazirmatn/blob/master/OFL.txt))
-* Emoji alpha codes ([MIT License](https://github.com/emojione/emojione/blob/master/extras/alpha-codes/LICENSE.md))
-* xxHash ([BSD License](https://github.com/Cyan4973/xxHash/blob/dev/LICENSE))
-* QR Code generator ([MIT License](https://github.com/nayuki/QR-Code-generator#license))
-* CMake ([New BSD License](https://github.com/Kitware/CMake/blob/master/Copyright.txt))
-* Hunspell ([LGPL](https://github.com/hunspell/hunspell/blob/master/COPYING.LESSER))
-* zxcvbn-c ([MIT License](https://github.com/tsyrogit/zxcvbn-c/blob/master/LICENSE.txt))
-* twidget ([BSD 3-Clause License](https://github.com/TelegramMessenger/twidget/blob/main/LICENSE))
-* litehtml ([BSD 3-Clause License](https://github.com/litehtml/litehtml/blob/master/LICENSE))
-* Gumbo ([Apache License 2.0](https://github.com/google/gumbo-parser/blob/master/COPYING))
-* Nova ([Mozilla Public License 2.0](https://github.com/trynova/nova/blob/main/LICENSE.md))
-* FrequencyWords by Hermit Dave ([Creative Commons Attribution-ShareAlike 4.0](https://creativecommons.org/licenses/by-sa/4.0/))
+For production builds, set `TDESKTOP_API_ID` and `TDESKTOP_API_HASH` (from [my.telegram.org](https://my.telegram.org)) in your environment or GitHub repository secrets (`TELEJET_API_ID`, `TELEJET_API_HASH`).
 
-## Build instructions
+---
 
-* [Windows][win]
-* [macOS][mac]
-* [GNU/Linux using Docker][linux]
+## Cross-Platform CI/CD
 
-[//]: # (LINKS)
-[telegram]: https://telegram.org
-[telegram_desktop]: https://desktop.telegram.org
-[telegram_api]: https://core.telegram.org
-[telegram_proto]: https://core.telegram.org/mtproto
-[license]: LICENSE
-[win]: docs/building-win.md
-[mac]: docs/building-mac.md
-[linux]: docs/building-linux.md
-[preview_image]: https://github.com/telegramdesktop/tdesktop/blob/dev/docs/assets/preview.png "Preview of Telegram Desktop"
-[preview_image_url]: https://raw.githubusercontent.com/telegramdesktop/tdesktop/dev/docs/assets/preview.png
+GitHub Actions (`.github/workflows/telejet-build.yml`) automatically builds native binaries for:
+- **Windows x64** (`TeleJet-Windows-x64.zip`)
+- **macOS** (`TeleJet-macOS.zip`)
+- **Linux x64** (`TeleJet-Linux-x64.tar.gz`)
 
-## Thanks to
+Pushing a tag `v*` publishes a GitHub Release with all platform packages and `SHA256SUMS.txt`.
 
-<a href="https://depot.dev">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-light.svg">
-    <img alt="Depot" src="https://depot.dev/assets/brand/1693758816/depot-logo-horizontal-on-light.svg" width="150">
-  </picture>
-</a>
+---
 
-CI infrastructure sponsored by [Depot](https://depot.dev) — fast GitHub Actions runners.
+## License
 
+TeleJet is free open-source software licensed under the **GNU General Public License v3.0 (with OpenSSL exception)**, inherited from [Telegram Desktop](https://github.com/telegramdesktop/tdesktop). See [LICENSE](LICENSE) and [LEGAL](LEGAL).

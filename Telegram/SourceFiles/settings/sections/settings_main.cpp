@@ -62,6 +62,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_power_saving.h"
 #include "settings/settings_scale_preview.h"
 #include "storage/localstorage.h"
+#include "telejet/telejet_settings_section.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/peer_qr_box.h"
 #include "ui/controls/userpic_button.h"
@@ -431,6 +432,23 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			.shown = std::move(shownProducer),
 		});
 	}
+
+	// TeleJet: Dedicated performance, memory & privacy settings section.
+	builder.addSectionButton({
+		.title = tr::lng_telejet_settings_title(),
+		.targetSection = TeleJetId(),
+		.icon = { &st::menuIconPowerUsage },
+		.keywords = {
+			u"telejet"_q,
+			u"performance"_q,
+			u"turbo"_q,
+			u"ultra"_q,
+			u"ram"_q,
+			u"memory"_q,
+			u"ghost"_q,
+			u"privacy"_q,
+		},
+	});
 
 	builder.addSectionButton({
 		.title = tr::lng_settings_advanced(),

@@ -88,6 +88,10 @@ class Translator;
 class CloudManager;
 } // namespace Lang
 
+namespace TeleJet {
+class PerformanceManager;
+} // namespace TeleJet
+
 namespace Data {
 struct CloudTheme;
 class DownloadManager;
@@ -248,6 +252,11 @@ public:
 	// Domain component.
 	[[nodiscard]] Main::Domain &domain() const {
 		return *_domain;
+	}
+
+	// TeleJet: Performance engine accessor.
+	[[nodiscard]] TeleJet::PerformanceManager &teleJetPerformance() const {
+		return *_teleJetPerformance;
 	}
 	[[nodiscard]] Main::Account &activeAccount() const;
 	[[nodiscard]] bool someSessionExists() const;
@@ -473,6 +482,7 @@ private:
 	base::weak_qptr<Ui::BoxContent> _webProxyFallbackBox;
 
 	const std::unique_ptr<Tray> _tray;
+	const std::unique_ptr<TeleJet::PerformanceManager> _teleJetPerformance;
 
 	std::unique_ptr<Media::Player::FloatController> _floatPlayers;
 	rpl::lifetime _floatPlayerDelegateLifetime;
