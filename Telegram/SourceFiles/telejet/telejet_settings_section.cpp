@@ -242,18 +242,22 @@ void BuildMemorySection(SectionBuilder &builder) {
 		});
 		timer->callEach(kStatsRefreshInterval);
 	}
+	const auto statsLabel = [=](auto format) -> rpl::producer<QString> {
+		if (!statsVar) {
+			return rpl::single(QString());
+		}
+		return statsVar->value() | rpl::map(std::move(format));
+	};
 
 	builder.addButton({
 		.id = u"telejet/ram-usage"_q,
 		.title = tr::lng_telejet_memory_usage(),
 		.st = &st::settingsButtonNoIcon,
-		.label = statsVar
-			? (statsVar->value() | rpl::map([](const TeleJet::MemoryStats &s) {
-				return u"%1 / %2"_q
-					.arg(FormatMemoryMb(s.residentBytes))
-					.arg(FormatMemoryMb(s.commitBytes));
-			}))
-			: rpl::single(QString()),
+		.label = statsLabel([](const TeleJet::MemoryStats &s) {
+			return u"%1 / %2"_q
+				.arg(FormatMemoryMb(s.residentBytes))
+				.arg(FormatMemoryMb(s.commitBytes));
+		}),
 		.keywords = {
 			u"ram"_q,
 			u"memory"_q,
@@ -269,13 +273,11 @@ void BuildMemorySection(SectionBuilder &builder) {
 		.id = u"telejet/threads"_q,
 		.title = tr::lng_telejet_threads(),
 		.st = &st::settingsButtonNoIcon,
-		.label = statsVar
-			? (statsVar->value() | rpl::map([](const TeleJet::MemoryStats &s) {
-				return (s.threadCount > 0)
-					? QString::number(s.threadCount)
-					: u"—"_q;
-			}))
-			: rpl::single(QString()),
+		.label = statsLabel([](const TeleJet::MemoryStats &s) {
+			return (s.threadCount > 0)
+				? QString::number(s.threadCount)
+				: u"—"_q;
+		}),
 		.keywords = {
 			u"threads"_q,
 			u"cpu"_q,
@@ -290,13 +292,11 @@ void BuildMemorySection(SectionBuilder &builder) {
 		.id = u"telejet/caches"_q,
 		.title = tr::lng_telejet_memory_caches(),
 		.st = &st::settingsButtonNoIcon,
-		.label = statsVar
-			? (statsVar->value() | rpl::map([](const TeleJet::MemoryStats &s) {
-				return u"%1 / %2"_q
-					.arg(s.loadedHistories)
-					.arg(s.heavyViewParts);
-			}))
-			: rpl::single(QString()),
+		.label = statsLabel([](const TeleJet::MemoryStats &s) {
+			return u"%1 / %2"_q
+				.arg(s.loadedHistories)
+				.arg(s.heavyViewParts);
+		}),
 		.keywords = {
 			u"cache"_q,
 			u"chats"_q,
@@ -312,11 +312,9 @@ void BuildMemorySection(SectionBuilder &builder) {
 		.id = u"telejet/startup"_q,
 		.title = tr::lng_telejet_startup_time(),
 		.st = &st::settingsButtonNoIcon,
-		.label = statsVar
-			? (statsVar->value() | rpl::map([](const TeleJet::MemoryStats &s) {
-				return FormatStartupMs(s.startupMs);
-			}))
-			: rpl::single(QString()),
+		.label = statsLabel([](const TeleJet::MemoryStats &s) {
+			return FormatStartupMs(s.startupMs);
+		}),
 		.keywords = {
 			u"startup"_q,
 			u"boot"_q,
