@@ -26,7 +26,9 @@ on:
           - Debug
 
 permissions:
+  actions: write
   contents: write
+  packages: write
 
 concurrency:
   group: telejet-${{ github.ref }}
@@ -192,7 +194,8 @@ jobs:
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} ^
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON ^
-            -D DESKTOP_APP_ENABLE_LTO=OFF
+            -D DESKTOP_APP_ENABLE_LTO=OFF ^
+            -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=
           cmake --build ..\out --config ${{ env.BUILD_CONFIG }} --target Telegram --parallel -- -k 0
 
       - name: Package Windows artifact
@@ -316,7 +319,6 @@ jobs:
     name: Linux x64
     runs-on: ubuntu-latest
     env:
-      IMAGE_TAG: telejet:centos_env
       CCACHE_DIR: ${{ github.workspace }}/.ccache
 
     steps:
@@ -342,56 +344,65 @@ jobs:
         with:
           preinstalled-runtimes: true
 
+      # The dependency image lives in GitHub Container Registry, tagged by the hash
+      # of its Docker context: it is built once per Dockerfile change and pulled
+      # afterwards, leaving the 10 GB Actions cache quota to the other caches.
+      - name: Select dependency image
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/telejet-linux-deps:${{ hashFiles('Telegram/build/docker/centos_env/**') }}" >> "$GITHUB_ENV"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull dependency image
+        id: pull
+        run: |
+          if docker pull "$IMAGE"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Docker Buildx
-        id: setup-buildx
+        if: steps.pull.outputs.found != 'true'
         uses: docker/setup-buildx-action@v3
 
-      - name: Restore Linux Docker cache
-        id: cache-libs
-        uses: actions/cache@v4
+      # Read-only: layers saved by the previous Actions-cache based workflow make
+      # the one-time move to the registry fast. Nothing is saved back.
+      - name: Restore legacy Docker layer cache
+        if: steps.pull.outputs.found != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ runner.temp }}/.buildx-cache
             ${{ runner.temp }}/.mount-cache
           key: telejet-linux-libs-${{ hashFiles('Telegram/build/docker/centos_env/**') }}
-          restore-keys: telejet-linux-libs-
 
-      - name: Restore Docker cache mounts
-        uses: reproducible-containers/buildkit-cache-dance@v3
-        with:
-          builder: ${{ steps.setup-buildx.outputs.name }}
-          cache-dir: ${{ runner.temp }}/.mount-cache
-          dockerfile: Telegram/build/docker/centos_env/Dockerfile
-          skip-extraction: ${{ steps.cache-libs.outputs.cache-hit }}
-
-      - name: Build Linux dependency image
+      - name: Build dependency image
+        if: steps.pull.outputs.found != 'true'
+        timeout-minutes: 300
         uses: docker/build-push-action@v6
         with:
           context: Telegram/build/docker/centos_env
           load: true
-          tags: ${{ env.IMAGE_TAG }}
+          tags: ${{ env.IMAGE }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
-          cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
 
-      - name: Rotate Buildx cache
-        run: |
-          rm -rf ${{ runner.temp }}/.buildx-cache
-          mv ${{ runner.temp }}/.buildx-cache{-new,}
+      - name: Push dependency image
+        if: steps.pull.outputs.found != 'true' && github.event_name != 'pull_request'
+        run: docker push "$IMAGE"
 
-      # Save the image layers right away, so a failing app build below does not
-      # throw away hours of dependency compilation.
-      - name: Save Linux Docker cache
-        if: steps.cache-libs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
         with:
-          path: |
-            ${{ runner.temp }}/.buildx-cache
-            ${{ runner.temp }}/.mount-cache
-          key: telejet-linux-libs-${{ hashFiles('Telegram/build/docker/centos_env/**') }}
+          path: ${{ env.CCACHE_DIR }}
+          key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
+          restore-keys: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-
 
-      # ccache is not persisted: the repository cache quota (10 GB) is taken by
-      # the dependency caches (macOS ~5 GB, Linux image ~2.5 GB, Windows ~1.8 GB),
-      # and evicting one of those costs hours, while the Linux app build takes ~1 h.
       - name: Build TeleJet (Linux x64)
         id: build
         timeout-minutes: 300
@@ -411,15 +422,34 @@ jobs:
             -v "${{ env.CCACHE_DIR }}:/var/cache/ccache" \
             -e CONFIG=${{ env.BUILD_CONFIG }} \
             -e CCACHE_SLOPPINESS=pch_defines,time_macros \
-            -e CCACHE_MAXSIZE=2G \
+            -e CCACHE_MAXSIZE=1500M \
             -e KEEP_GOING=1 \
-            ${{ env.IMAGE_TAG }} \
+            "$IMAGE" \
             env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
             -D DESKTOP_APP_ENABLE_LTO=OFF \
             $API_ARGS
+
+      # Only the newest ccache entry is kept, so it stays within the cache quota.
+      - name: Save ccache
+        id: save-ccache
+        if: always() && steps.build.outcome != 'skipped' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
+
+      - name: Drop older ccache entries
+        if: always() && steps.save-ccache.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --key telejet-linux-ccache- --limit 100 --json id,key \
+            --jq ".[] | select(.key != \"$KEEP\") | .id" \
+            | xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY"
 
       - name: Package Linux artifact
         run: |
