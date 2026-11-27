@@ -193,7 +193,7 @@ jobs:
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON ^
             -D DESKTOP_APP_ENABLE_LTO=OFF
-          cmake --build ..\out --config ${{ env.BUILD_CONFIG }} --target Telegram --parallel
+          cmake --build ..\out --config ${{ env.BUILD_CONFIG }} --target Telegram --parallel -- -k 0
 
       - name: Package Windows artifact
         shell: pwsh
@@ -416,6 +416,7 @@ jobs:
             -e CONFIG=${{ env.BUILD_CONFIG }} \
             -e CCACHE_SLOPPINESS=pch_defines,time_macros \
             -e CCACHE_MAXSIZE=2G \
+            -e KEEP_GOING=1 \
             ${{ env.IMAGE_TAG }} \
             env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
