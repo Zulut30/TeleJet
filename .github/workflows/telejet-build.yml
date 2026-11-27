@@ -96,21 +96,32 @@ jobs:
           nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
           nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
 
+      # Dependency caches are saved even when a later step fails or the job runs
+      # out of time: "-done" after a full prepare, "-partial-<progress>" otherwise,
+      # so every run continues from the stages finished by the previous one.
       - name: Restore ThirdParty cache
-        uses: actions/cache@v4
+        id: cache-thirdparty
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.TBUILD }}\ThirdParty
-          key: telejet-win-thirdparty-${{ env.CACHE_KEY }}
-          restore-keys: telejet-win-thirdparty-
+          key: telejet-win-thirdparty-${{ env.CACHE_KEY }}-done
+          restore-keys: |
+            telejet-win-thirdparty-${{ env.CACHE_KEY }}-
+            telejet-win-thirdparty-
 
       - name: Restore Libraries cache
-        uses: actions/cache@v4
+        id: cache-libs
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.LibrariesPath }}
-          key: telejet-win64-libs-${{ env.CACHE_KEY }}
-          restore-keys: telejet-win64-libs-
+          key: telejet-win64-libs-${{ env.CACHE_KEY }}-done
+          restore-keys: |
+            telejet-win64-libs-${{ env.CACHE_KEY }}-
+            telejet-win64-libs-
 
       - name: Prepare Windows dependencies
+        id: prepare
+        timeout-minutes: 330
         run: |
           set SKIP_DUMPSYMS=1
           set CARGO_INCREMENTAL=0
@@ -121,9 +132,40 @@ jobs:
           )
 
       - name: Prune intermediate dependency objects
+        if: always() && steps.prepare.outcome != 'skipped'
         shell: bash
         run: |
           find "$LibrariesPath" '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*' ')' -type f ')' -o -empty ')' -delete
+
+      - name: Compute dependency cache keys
+        id: deps-progress
+        if: always() && steps.prepare.outcome != 'skipped'
+        shell: bash
+        run: |
+          progress() {
+            if [ "${{ steps.prepare.outcome }}" = "success" ]; then
+              echo done
+            else
+              local dir; dir="$(cygpath -u "$1")/cache_keys"
+              echo "partial-$( (cd "$dir" 2>/dev/null && for f in $(ls | sort); do echo "$f $(cat "$f")"; done) | sha256sum | cut -c1-16)"
+            fi
+          }
+          echo "libs=telejet-win64-libs-$CACHE_KEY-$(progress "$LibrariesPath")" >> "$GITHUB_OUTPUT"
+          echo "thirdparty=telejet-win-thirdparty-$CACHE_KEY-$(progress "$TBUILD/ThirdParty")" >> "$GITHUB_OUTPUT"
+
+      - name: Save ThirdParty cache
+        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.thirdparty != steps.cache-thirdparty.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: ${{ steps.deps-progress.outputs.thirdparty }}
+
+      - name: Save Libraries cache
+        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.libs != steps.cache-libs.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: ${{ steps.deps-progress.outputs.libs }}
 
       - name: Configure and build TeleJet (Windows x64)
         env:
@@ -191,15 +233,20 @@ jobs:
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
       - name: Restore macOS Libraries cache
-        uses: actions/cache@v4
+        id: cache-libs
+        uses: actions/cache/restore@v4
         with:
           path: |
             Libraries
             ThirdParty
-          key: telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}
-          restore-keys: telejet-macos-libs-
+          key: telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}-done
+          restore-keys: |
+            telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}-
+            telejet-macos-libs-
 
       - name: Prepare macOS dependencies
+        id: prepare
+        timeout-minutes: 330
         run: |
           if [ "${{ env.BUILD_CONFIG }}" = "Debug" ]; then
             ./TeleJet/Telegram/build/prepare/mac.sh skip-release silent
@@ -207,9 +254,31 @@ jobs:
             ./TeleJet/Telegram/build/prepare/mac.sh silent
           fi
 
+      # Keep the generated wallet engine binding: the app compiles it from Libraries.
       - name: Prune intermediate dependency objects
+        if: always() && steps.prepare.outcome != 'skipped'
         run: |
-          find Libraries '(' '(' ! '(' -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -perm +111 ')' -type f ')' -o -empty ')' -delete
+          find Libraries '(' '(' ! '(' -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/src/wallet_engine/*' -o -perm +111 ')' -type f ')' -o -empty ')' -delete
+
+      - name: Compute dependency cache key
+        id: deps-progress
+        if: always() && steps.prepare.outcome != 'skipped'
+        run: |
+          if [ "${{ steps.prepare.outcome }}" = "success" ]; then
+            PROGRESS=done
+          else
+            PROGRESS="partial-$(for d in Libraries/cache_keys ThirdParty/cache_keys; do (cd "$d" 2>/dev/null && for f in $(ls | sort); do echo "$d/$f $(cat "$f")"; done); done | shasum -a 256 | cut -c1-16)"
+          fi
+          echo "key=telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}-$PROGRESS" >> "$GITHUB_OUTPUT"
+
+      - name: Save macOS Libraries cache
+        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.key != steps.cache-libs.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: ${{ steps.deps-progress.outputs.key }}
 
       - name: Configure and build TeleJet (macOS)
         env:
@@ -309,14 +378,27 @@ jobs:
           rm -rf ${{ runner.temp }}/.buildx-cache
           mv ${{ runner.temp }}/.buildx-cache{-new,}
 
+      # Save the image layers right away, so a failing app build below does not
+      # throw away hours of dependency compilation.
+      - name: Save Linux Docker cache
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/.buildx-cache
+            ${{ runner.temp }}/.mount-cache
+          key: telejet-linux-libs-${{ hashFiles('Telegram/build/docker/centos_env/**') }}
+
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
           key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
           restore-keys: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-
 
       - name: Build TeleJet (Linux x64)
+        id: build
+        timeout-minutes: 300
         env:
           API_ID: ${{ secrets.TELEJET_API_ID }}
           API_HASH: ${{ secrets.TELEJET_API_HASH }}
@@ -333,6 +415,7 @@ jobs:
             -v "${{ env.CCACHE_DIR }}:/var/cache/ccache" \
             -e CONFIG=${{ env.BUILD_CONFIG }} \
             -e CCACHE_SLOPPINESS=pch_defines,time_macros \
+            -e CCACHE_MAXSIZE=2G \
             ${{ env.IMAGE_TAG }} \
             env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
@@ -340,6 +423,13 @@ jobs:
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
             -D DESKTOP_APP_ENABLE_LTO=OFF \
             $API_ARGS
+
+      - name: Save ccache
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
 
       - name: Package Linux artifact
         run: |
