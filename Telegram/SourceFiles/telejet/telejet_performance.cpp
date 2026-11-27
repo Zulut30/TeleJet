@@ -50,6 +50,23 @@ constexpr auto kHistorySweepHysteresis = 4;
 constexpr auto kWatchdogIntervalMs = crl::time(30000);
 constexpr auto kWatchdogCooldownMs = crl::time(60000);
 constexpr auto kWatchdogRegrowBytes = uint64(128) * 1024 * 1024;
+constexpr auto kBackgroundTrimRecheckMs = crl::time(60000);
+
+// Histories the user opened that still hold loaded message blocks. Chats only
+// shown in the chats list hold just their last message and are not counted.
+[[nodiscard]] int CountLoadedTouchedHistories(
+		not_null<Data::Session*> owner,
+		const base::flat_map<PeerId, crl::time> &touched) {
+	auto result = 0;
+	for (const auto &[peerId, time] : touched) {
+		if (const auto history = owner->historyLoaded(peerId)) {
+			if (!history->blocks.empty()) {
+				++result;
+			}
+		}
+	}
+	return result;
+}
 
 #ifdef Q_OS_WIN
 bool QueryWinProcessMemory(PROCESS_MEMORY_COUNTERS_EX &pmc) {
@@ -399,7 +416,9 @@ void PerformanceManager::touchHistory(not_null<History*> history) {
 		return;
 	}
 	const auto maxKeep = settings.maxCachedHistories();
-	const auto loaded = history->owner().histories().loadedHistoriesCount();
+	const auto loaded = CountLoadedTouchedHistories(
+		&history->owner(),
+		_historyLastTouched);
 	if (loaded > maxKeep + kHistorySweepHysteresis) {
 		sweepInactiveHistories(maxKeep);
 	}
@@ -471,15 +490,15 @@ void PerformanceManager::runBackgroundTrim() {
 	if (!Settings::Instance().backgroundMemoryTrim()) {
 		return;
 	}
-	const auto hidden = allWindowsHiddenOrMinimized();
-	// Only trim OS working set when all windows are hidden/minimized to prevent
-	// soft page-fault stalls when switching back to a visible window on a 2nd monitor.
-	const auto result = trimNow(
-		hidden,
-		hidden,
-		hidden ? 1 : -1);
+	// A visible but inactive window frees next to nothing here and only drops
+	// caches it is about to paint again, so wait until every window is hidden.
+	if (!allWindowsHiddenOrMinimized()) {
+		_backgroundTrimTimer.callOnce(kBackgroundTrimRecheckMs);
+		return;
+	}
+	const auto result = trimNow(true, true, 1);
 	LOG(("TeleJet Perf: Background trim (%1): WS %2 MB -> %3 MB, Commit %4 MB -> %5 MB, unloaded %6 histories, %7 heavy views.")
-		.arg(hidden ? u"hidden"_q : u"inactive"_q)
+		.arg(u"hidden"_q)
 		.arg(result.beforeBytes / (1024.0 * 1024.0), 0, 'f', 1)
 		.arg(result.afterBytes / (1024.0 * 1024.0), 0, 'f', 1)
 		.arg(result.beforeCommitBytes / (1024.0 * 1024.0), 0, 'f', 1)

@@ -205,6 +205,12 @@ int Histories::unloadInactive(
 		if (history->blocks.empty()) {
 			continue;
 		}
+		// Only chats the user opened are worth unloading: the rest hold just
+		// the last message that the chats list keeps showing anyway.
+		const auto touchedIt = lastTouched.find(peerId);
+		if (touchedIt == end(lastTouched)) {
+			continue;
+		}
 		++totalLoaded;
 		if (keep.contains(history)) {
 			continue;
@@ -222,10 +228,9 @@ int Histories::unloadInactive(
 		if (hasSending) {
 			continue;
 		}
-		const auto touchedIt = lastTouched.find(peerId);
 		candidates.push_back({
 			.history = history,
-			.touched = (touchedIt != end(lastTouched)) ? touchedIt->second : 0,
+			.touched = touchedIt->second,
 		});
 	}
 	const auto toUnload = totalLoaded - std::max(maxKeep, 0);
