@@ -389,13 +389,9 @@ jobs:
             ${{ runner.temp }}/.mount-cache
           key: telejet-linux-libs-${{ hashFiles('Telegram/build/docker/centos_env/**') }}
 
-      - name: Restore ccache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
-          restore-keys: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-
-
+      # ccache is not persisted: the repository cache quota (10 GB) is taken by
+      # the dependency caches (macOS ~5 GB, Linux image ~2.5 GB, Windows ~1.8 GB),
+      # and evicting one of those costs hours, while the Linux app build takes ~1 h.
       - name: Build TeleJet (Linux x64)
         id: build
         timeout-minutes: 300
@@ -424,13 +420,6 @@ jobs:
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
             -D DESKTOP_APP_ENABLE_LTO=OFF \
             $API_ARGS
-
-      - name: Save ccache
-        if: always() && steps.build.outcome != 'skipped'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
 
       - name: Package Linux artifact
         run: |
