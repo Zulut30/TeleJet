@@ -114,6 +114,7 @@ public:
 	[[nodiscard]] bool isHidden() const;
 	[[nodiscard]] bool isMinimized() const;
 	[[nodiscard]] bool isFullScreen() const;
+	[[nodiscard]] bool hasPip() const;
 	[[nodiscard]] not_null<QWidget*> widget() const;
 	void hide();
 	void setCursor(style::cursor cursor);

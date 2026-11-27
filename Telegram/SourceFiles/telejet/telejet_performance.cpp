@@ -49,6 +49,7 @@ namespace {
 constexpr auto kHistorySweepHysteresis = 4;
 constexpr auto kWatchdogIntervalMs = crl::time(30000);
 constexpr auto kWatchdogCooldownMs = crl::time(60000);
+constexpr auto kWatchdogRegrowBytes = uint64(128) * 1024 * 1024;
 
 #ifdef Q_OS_WIN
 bool QueryWinProcessMemory(PROCESS_MEMORY_COUNTERS_EX &pmc) {
@@ -501,11 +502,20 @@ void PerformanceManager::checkMemoryWatchdog() {
 		* 1024ULL;
 	const auto commitBytes = CurrentProcessCommitBytes();
 	if (commitBytes <= limitBytes) {
+		_watchdogFloorBytes = 0;
+		return;
+	}
+	// Commit also counts GPU driver memory that no trim can free. After a trim
+	// wait until the process grows noticeably past what that trim left behind.
+	if (_watchdogFloorBytes
+		&& commitBytes < _watchdogFloorBytes + kWatchdogRegrowBytes) {
 		return;
 	}
 	_lastWatchdogTrim = now;
 	// Soft C++ heap trim only (no OS working-set drop) for zero-stutter active UX.
-	const auto result = trimNow(false, false);
+	// Chat histories are left alone: unloading them frees almost nothing.
+	const auto result = trimNow(false, false, -1, false);
+	_watchdogFloorBytes = result.afterCommitBytes;
 	LOG(("TeleJet Perf: Watchdog commit trim (limit %1 MB): Commit %2 MB -> %3 MB, WS %4 MB -> %5 MB, unloaded %6 histories.")
 		.arg(settings.memoryWatchdogLimitMb())
 		.arg(result.beforeCommitBytes / (1024.0 * 1024.0), 0, 'f', 1)
@@ -538,14 +548,17 @@ MemoryStats PerformanceManager::collectStats() const {
 TrimResult PerformanceManager::trimNow(
 		bool unloadHeavyViews,
 		bool includeOsWorkingSet,
-		int maxHistoriesOverride) {
+		int maxHistoriesOverride,
+		bool unloadHistories) {
 	auto result = TrimResult{
 		.beforeBytes = CurrentProcessMemoryBytes(),
 		.beforeCommitBytes = CurrentProcessCommitBytes(),
 	};
 	const auto &settings = Settings::Instance();
 	if (Core::App().domain().started()) {
-		if (settings.autoUnloadInactiveHistories() || maxHistoriesOverride >= 0) {
+		if (unloadHistories
+			&& (settings.autoUnloadInactiveHistories()
+				|| maxHistoriesOverride >= 0)) {
 			const auto maxKeep = (maxHistoriesOverride >= 0)
 				? maxHistoriesOverride
 				: settings.maxCachedHistories();

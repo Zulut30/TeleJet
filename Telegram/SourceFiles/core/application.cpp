@@ -124,6 +124,8 @@ namespace {
 constexpr auto kQuitPreventTimeoutMs = crl::time(1500);
 constexpr auto kAutoLockTimeoutLateMs = crl::time(3000);
 constexpr auto kClearEmojiImageSourceTimeout = 10 * crl::time(1000);
+constexpr auto kMediaViewReleaseCheckInterval = 15 * crl::time(1000);
+constexpr auto kMediaViewReleaseChecks = 2;
 
 LaunchState GlobalLaunchState/* = LaunchState::Running*/;
 
@@ -499,10 +501,37 @@ void Application::run() {
 		showOpenGLCrashNotification();
 	}
 
+	// TeleJet: once shown, the media viewer keeps its own GPU device (a D3D11
+	// device with ~100 driver threads and its buffers) even while hidden.
+	// Recreate the viewer when it stays hidden for a while to free that memory.
+	const auto mediaViewRelease = _lifetime.make_state<base::Timer>();
+	const auto mediaViewHiddenChecks = _lifetime.make_state<int>(0);
+	mediaViewRelease->setCallback([=] {
+		if (!_mediaView || !_lastActivePrimaryWindow) {
+			mediaViewRelease->cancel();
+			return;
+		} else if (!_mediaView->isHidden() || _mediaView->hasPip()) {
+			*mediaViewHiddenChecks = 0;
+			return;
+		} else if (++*mediaViewHiddenChecks < kMediaViewReleaseChecks) {
+			return;
+		}
+		mediaViewRelease->cancel();
+		*mediaViewHiddenChecks = 0;
+		LOG(("TeleJet Perf: Recreating hidden media viewer to free its GPU device."));
+		_mediaView = nullptr;
+		startMediaView();
+	});
 	_openInMediaViewRequests.events(
 	) | rpl::on_next([=](Media::View::OpenRequest &&request) {
 		if (_mediaView) {
 			_mediaView->show(std::move(request));
+			if constexpr (!Platform::IsMac()) {
+				*mediaViewHiddenChecks = 0;
+				if (!mediaViewRelease->isActive()) {
+					mediaViewRelease->callEach(kMediaViewReleaseCheckInterval);
+				}
+			}
 		}
 	}, _lifetime);
 	{

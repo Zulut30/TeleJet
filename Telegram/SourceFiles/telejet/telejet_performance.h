@@ -63,7 +63,8 @@ public:
 	TrimResult trimNow(
 		bool unloadHeavyViews = true,
 		bool includeOsWorkingSet = true,
-		int maxHistoriesOverride = -1);
+		int maxHistoriesOverride = -1,
+		bool unloadHistories = true);
 
 private:
 	void applyPerformanceProfile(bool persist);
@@ -78,6 +79,7 @@ private:
 	base::Timer _watchdogTimer;
 	base::flat_map<PeerId, crl::time> _historyLastTouched;
 	crl::time _lastWatchdogTrim = 0;
+	uint64 _watchdogFloorBytes = 0;
 	int64 _startupMs = 0;
 	bool _started = false;
 	rpl::lifetime _lifetime;

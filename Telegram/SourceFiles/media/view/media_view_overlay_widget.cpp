@@ -4641,6 +4641,10 @@ bool OverlayWidget::isFullScreen() const {
 	return _fullscreen;
 }
 
+bool OverlayWidget::hasPip() const {
+	return (_pip != nullptr);
+}
+
 not_null<QWidget*> OverlayWidget::widget() const {
 	return _widget;
 }
