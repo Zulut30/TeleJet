@@ -9,7 +9,9 @@ TeleJet development loop on Windows in one call: build, check, smoke-test.
   the errors that only GCC and Clang report.
 - Runs tools\build_win64.cmd and prints only compiler, linker and CMake
   errors, decoded from UTF-8 and without repeats.
-- After a successful build runs tools\smoke_win64.ps1 on a temporary profile.
+- After a successful build runs tools\smoke_win64.ps1 on a temporary profile
+  and compresses the new objects (tools\compact_objects.py): a link that
+  finds its inputs out of memory reads 1.8 GB from the disk instead of 16 GB.
 - -Restart quits the TeleJet that runs on the out\Release profile (the
   user's) through -quit and starts the new build there. -Workdir points it at
   another profile folder instead.
@@ -186,9 +188,9 @@ try {
     $lines = @(cmd /c "$repo\tools\build_win64.cmd $buildArgs 2>&1" | ForEach-Object { "$_" })
     $buildCode = $LASTEXITCODE
     $watch.Stop()
+    $linked = [bool]($lines | Select-String -Pattern 'Linking CXX executable' -SimpleMatch)
     if ($buildCode -eq 0) {
         $mode = ($lines | Select-String -Pattern 'Link mode: (\S+)' | Select-Object -Last 1).Matches.Groups[1].Value
-        $linked = [bool]($lines | Select-String -Pattern 'Linking CXX executable' -SimpleMatch)
         $what = if ($linked) { "linked TeleJet.exe ({0:N0} MB, {1})" -f ((Get-Item $exe).Length / 1MB), $mode } else { 'up to date' }
         Write-Step 'build' ($watch.Elapsed.TotalSeconds + $envSeconds) "ok, $what"
     } else {
@@ -214,6 +216,17 @@ try {
         }
     }
 
+    # Compresses the objects the link reads (tools\compact_objects.py) next to
+    # the smoke test: a link that finds them out of memory reads 12x less.
+    $compact = $null
+    if ($buildCode -eq 0 -and $linked) {
+        $compactOut = Join-Path $env:TEMP "telejet-compact-$PID.txt"
+        $compact = Start-Process -FilePath python -ArgumentList @("`"$repo\tools\compact_objects.py`"") `
+            -WorkingDirectory $repo -NoNewWindow -PassThru `
+            -RedirectStandardOutput $compactOut -RedirectStandardError "$compactOut.err"
+        $null = $compact.Handle
+    }
+
     if ($buildCode -eq 0 -and -not $NoSmoke) {
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $smoke = @(powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\tools\smoke_win64.ps1" | ForEach-Object { "$_" })
@@ -225,6 +238,15 @@ try {
         } else {
             Write-Step 'smoke' $watch.Elapsed.TotalSeconds ($smoke[-1] -replace '^ok\s+', '')
         }
+    }
+
+    if ($compact) {
+        $compact.WaitForExit()
+        $report = @(Get-Content $compactOut, "$compactOut.err" -ErrorAction SilentlyContinue)
+        Remove-Item $compactOut, "$compactOut.err" -ErrorAction SilentlyContinue
+        # Compression only speeds up later links: a failure is reported, not fatal.
+        Write-Step 'compact' ($compact.ExitTime - $compact.StartTime).TotalSeconds `
+            $(if ($compact.ExitCode -eq 0) { $report[-1] } else { "skipped: $($report[-1])" })
     }
 
     if ($Restart -and -not $failed) {
