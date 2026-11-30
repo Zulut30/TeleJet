@@ -196,6 +196,7 @@ def main():
             continue
         sources[source] = name
     if not sources:
+        print("clang check: no compiled source to check.")
         return 0
 
     rewriter = load_rewriter()
