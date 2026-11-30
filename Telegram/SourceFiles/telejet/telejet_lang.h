@@ -20,9 +20,10 @@ namespace TeleJet {
 //   box->setTitle(kTitle());            // follows interface language changes
 //   const auto text = kTitle(tr::now);  // current value
 //
-// Adding or editing a phrase recompiles only the file that declares it.
-// A new lang.strings key regenerates lang_auto.h, which ~650 translation
-// units include, so new TeleJet strings belong here rather than there.
+// Adding or editing a phrase recompiles only the file that declares it, and
+// the Russian text stays next to the English one. A lang.strings key also
+// runs the lang codegen and needs its Russian override in
+// lang/lang_instance.cpp, so new TeleJet strings belong here.
 struct Phrase {
 	const char16_t *en = nullptr;
 	const char16_t *ru = nullptr;
