@@ -412,8 +412,6 @@ jobs:
           key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
           restore-keys: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-
 
-      # Precompiled headers are off here: GCC writes a slightly different .gch on
-      # every run, which made every file a ccache miss.
       - name: Build TeleJet (Linux x64)
         id: build
         timeout-minutes: 300
@@ -437,7 +435,6 @@ jobs:
             -e KEEP_GOING=1 \
             "$IMAGE" \
             env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
-            -D CMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
