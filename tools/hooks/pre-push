@@ -1,0 +1,13 @@
+#!/bin/sh
+# TeleJet: parse the changed C++ files with clang-cl before a push, so errors
+# that GCC and Clang report (and MSVC lets through) show up in seconds instead
+# of in the Linux CI job hours later. Windows only: elsewhere it does nothing.
+# Install: cp tools/hooks/pre-push .git/hooks/pre-push
+root=$(git rev-parse --show-toplevel) || exit 0
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) exit 0 ;; esac
+[ -f "$root/out/CMakeCache.txt" ] || exit 0
+command -v python >/dev/null 2>&1 || exit 0
+python "$root/tools/clang_check.py" || {
+	echo "pre-push: clang check failed; fix the errors above before pushing." >&2
+	exit 1
+}
