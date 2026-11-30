@@ -2179,6 +2179,7 @@ PRIVATE
     telejet/telejet_performance.h
     telejet/telejet_settings.cpp
     telejet/telejet_settings.h
+    telejet/telejet_settings_rows.h
     telejet/telejet_settings_section.cpp
     telejet/telejet_settings_section.h
     telejet/telejet_smooth_scroll.cpp
