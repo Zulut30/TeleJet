@@ -9,9 +9,13 @@ on:
       - main
     tags:
       - 'v*'
+    # No job reads tools/ (local scripts) or .agents/ (agent docs): a push of
+    # only those must not start a check or cancel the one in progress.
     paths-ignore:
       - 'docs/**'
       - '**.md'
+      - '.agents/**'
+      - 'tools/**'
   schedule:
     - cron: '30 0 * * *'
   pull_request:
@@ -21,6 +25,8 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**.md'
+      - '.agents/**'
+      - 'tools/**'
   workflow_dispatch:
     inputs:
       build_type:
