@@ -13,29 +13,41 @@ When the user assigns a task in this repository, complete the entire lifecycle f
 
 ## Fast feature loop
 
-Measured on the owner's PC (Ryzen 9 5950X, 32 GB, SATA SSD), Release build:
+Measured on the owner's PC (Ryzen 9 5950X, 32 GB, SATA SSD), Release build, wall time of `tools\build_win64.cmd` including the link:
 
 | Change | Rebuild cost |
 |---|---|
-| one `.cpp` file | 15-80 s compile + 40 s link (up to ~2 min with a cold file cache) |
-| `telejet/telejet_settings.h` | ~15 translation units, ~1.5 min |
-| a `lang.strings` key | ~650 translation units (`lang_auto.h`), ~10 min |
+| nothing (no-op) | ~5 s |
+| one `telejet/*.cpp` file | ~19 s (compile 2-15 s, development link ~13 s) |
+| a heavy upstream `.cpp` (`history_widget.cpp`) | ~80 s (compile ~60 s) |
+| `telejet/telejet_settings.h` | 18 translation units, ~60 s |
+| a `lang.strings` key appended at the end | 1-3 translation units and the lang codegen, 30-90 s |
+| a new source file | +20 s once: CMake re-runs its source globs |
 | `ui/widgets/widgets.style` | ~710 translation units |
 | `data/data_session.h` / `apiwrap.h` / `history/history.h` / `core/application.h` / `core/core_settings.h` | 580 / 360 / 340 / 300 / 260 translation units |
+| full rebuild | ~19 min |
 
 Keep every iteration on the first rows:
 
-- **Strings:** declare new TeleJet strings as `TeleJet::Phrase{ u"English", u"Русский" }` (`telejet/telejet_lang.h`) next to the code that shows them; call `phrase()` for a live producer and `phrase(tr::now)` for the current value. Do not add `lang.strings` keys.
+- **Strings:** declare new TeleJet strings as `TeleJet::Phrase{ u"English", u"Русский" }` (`telejet/telejet_lang.h`) next to the code that shows them; call `phrase()` for a live producer and `phrase(tr::now)` for the current value. Unlike a `lang.strings` key, it needs no codegen and no separate Russian override in `lang/lang_instance.cpp`.
+- **Settings:** declare a feature's settings as `TeleJet::Option<bool|int|QString>` (`telejet/telejet_option.h`) in the feature's own file. They live in the same `telejet_settings.json` with the policy overlay; never add members to `telejet/telejet_settings.h`.
 - **Styles:** never edit upstream `.style` files. Put TeleJet styles in `telejet/telejet.style`; when the first one is needed, create the file and add it to `style_files` in `Telegram/cmake/td_ui.cmake`.
-- **State and logic** live in `telejet/` (own headers included only by the few files that need them). Upstream code gets one-line hooks in `.cpp` files that call into `telejet/`; avoid adding members to the heavy upstream headers above.
+- **State and logic** live in `telejet/` (own headers included only by the few files that need them). Upstream code gets one-line hooks in `.cpp` files that call into `telejet/`; avoid adding members to the heavy upstream headers above. Iterate inside `telejet/*.cpp` (5-15 s to compile); the biggest upstream files take 50 s alone and 4-6 min during a full rebuild (`history_widget.cpp`, `history_item.cpp`, `info_profile_actions.cpp`).
+- **Submodules** (`Telegram/lib_*`, `Telegram/codegen`, `cmake`) are upstream repositories checked out detached; TeleJet cannot push changes to them. Keep every change in this repository, under `Telegram/SourceFiles`, `Telegram/cmake` or `Telegram/Resources`.
 - **Batch:** draft several features, then build and fix them together; push to `dev` once per work block (each push runs the Linux CI check, full 3-platform builds run nightly).
+
+Loop tools:
+
+- `python tools/clang_check.py [files]` parses the changed C++ files with clang-cl in 5-15 s each and catches the GCC/Clang-only errors that the Linux CI job reports hours later. `cp tools/hooks/pre-push .git/hooks/pre-push` runs it before every push.
+- `powershell -NoProfile -File tools\smoke_win64.ps1` starts the build on a fresh temporary profile (in the tray), waits for startup, quits through the app and scans the logs for assertion failures, in about 10 s.
+- `tools\build_win64.cmd` links development builds without identical code folding (13 s instead of 25 s; the binary is 311 MB instead of 254 MB) at below normal priority. Pass `--release-like` before measuring binary size, memory or speed.
 
 ## Steps
 
 ### 1. Implement Completely
-- Complete all required C++ (`Telegram/SourceFiles/telejet/` and minimal upstream hooks), strings (`TeleJet::Phrase`), and CMake/CI updates.
+- Complete all required C++ (`Telegram/SourceFiles/telejet/` and minimal upstream hooks), strings (`TeleJet::Phrase`), settings (`TeleJet::Option`), and CMake/CI updates.
 - Keep upstream `tdesktop` edits minimal and clearly annotated with `// TeleJet:` comments.
-- Preserve cross-platform builds (`Q_OS_WIN`, `Q_OS_MACOS`, `Q_OS_LINUX`) and clean warning checks (`/W4 /w15038 /w14265`). GCC rejects some code MSVC accepts (for example a `?:` between different `rpl` producer types); the Linux CI check catches it.
+- Preserve cross-platform builds (`Q_OS_WIN`, `Q_OS_MACOS`, `Q_OS_LINUX`) and clean warning checks (`/W4 /w15038 /w14265`). GCC rejects some code MSVC accepts (for example a `?:` between different `rpl` producer types); run `python tools/clang_check.py` before pushing.
 
 ### 2. Build Release Binary
 - Run the incremental Windows x64 Release build (it also moves a running `out/Release/TeleJet.exe` aside as `TeleJet.prev*.exe` so the linker can write the new one):
@@ -46,7 +58,7 @@ Keep every iteration on the first rows:
 - Fix any compile or link issues until the build finishes with exit code `0` and writes a fresh `out/Release/TeleJet.exe`.
 
 ### 3. Run Isolated Smoke Test
-- Launch the built executable against a clean temporary `-workdir` with `-debug` (never touching the user's live `tdata`), wait a few seconds, send `-quit`, inspect `log.txt` for expected initialization/telemetry lines and zero crashes, then delete the temporary folder.
+- Run `powershell -NoProfile -File tools\smoke_win64.ps1`. It never touches the user's live `tdata`: it starts the build against a clean temporary `-workdir` with `-debug`, waits for the `Cold startup ready` line, quits through `-quit`, scans the logs for `Assertion Failed!` and deletes the folder (a failing run keeps it for inspection).
 
 ### 4. Commit & Push to GitHub
 - Review `git status` and `git diff --stat`.
