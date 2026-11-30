@@ -510,7 +510,11 @@ jobs:
             -e CCACHE_MAXSIZE=1500M \
             -e KEEP_GOING=1 \
             "$IMAGE" \
-            env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+            env -u CCACHE_DISABLE bash -c 'ccache -z > /dev/null
+              /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh "$@"
+              status=$?
+              ccache -s -v || ccache -s
+              exit $status' build.sh \
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
@@ -518,9 +522,10 @@ jobs:
             $API_ARGS
 
       # Only the newest ccache entry is kept, so it stays within the cache quota.
+      # A cancelled run keeps the previous one: its partial cache would replace it.
       - name: Save ccache
         id: save-ccache
-        if: always() && steps.build.outcome != 'skipped' && github.event_name != 'pull_request'
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.event_name != 'pull_request' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ env.CCACHE_DIR }}
