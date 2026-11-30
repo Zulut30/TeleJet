@@ -12,7 +12,7 @@ https://github.com/Zulut30/TeleJet/blob/dev/LEGAL
 namespace TeleJet {
 
 constexpr auto kProductName = "TeleJet"_cs;
-constexpr auto kVersionStr = "1.0.0-alpha.1"_cs;
+constexpr auto kVersionStr = "1.0.0-alpha.2"_cs;
 constexpr auto kUpstreamVersionStr = "7.4.6"_cs;
 constexpr auto kRepositoryUrl = "https://github.com/Zulut30/TeleJet"_cs;
 constexpr auto kDesktopId = "io.github.zulut30.TeleJet"_cs;
