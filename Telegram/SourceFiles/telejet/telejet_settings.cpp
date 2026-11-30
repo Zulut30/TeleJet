@@ -83,6 +83,12 @@ void Settings::loadFromFile(const QString &path, bool isPolicy) {
 		_hasEnterprisePolicy = true;
 	}
 	const auto obj = doc.object();
+	{
+		const auto lock = std::lock_guard(_optionsMutex);
+		for (auto i = obj.begin(); i != obj.end(); ++i) {
+			_options.insert(i.key(), i.value());
+		}
+	}
 
 	if (obj.contains(u"performanceProfile"_q)) {
 		const auto parsed = ParseProfile(obj.value(u"performanceProfile"_q).toInt(
@@ -190,7 +196,13 @@ void Settings::save() const {
 	}
 	QDir().mkpath(QFileInfo(path).absolutePath());
 
+	// Start from every loaded key, so feature options and the keys of newer
+	// versions survive; the built-in settings below overwrite their own.
 	QJsonObject obj;
+	{
+		const auto lock = std::lock_guard(_optionsMutex);
+		obj = _options;
+	}
 	obj.insert(u"performanceProfile"_q, int(_profile.current()));
 	obj.insert(u"backgroundMemoryTrim"_q, backgroundMemoryTrim());
 	obj.insert(u"backgroundTrimDelaySec"_q, backgroundTrimDelaySec());
@@ -540,6 +552,23 @@ void Settings::setGhostDontSendOnline(bool enabled) {
 
 bool Settings::hasEnterprisePolicy() const {
 	return _hasEnterprisePolicy;
+}
+
+QJsonValue Settings::option(const QString &key) const {
+	const auto lock = std::lock_guard(_optionsMutex);
+	return _options.value(key);
+}
+
+void Settings::setOption(const QString &key, const QJsonValue &value) {
+	{
+		const auto lock = std::lock_guard(_optionsMutex);
+		if (_options.value(key) == value) {
+			return;
+		}
+		_options.insert(key, value);
+	}
+	save();
+	notifyChanged();
 }
 
 rpl::producer<> Settings::changes() const {

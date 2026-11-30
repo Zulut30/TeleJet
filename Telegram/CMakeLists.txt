@@ -2174,6 +2174,7 @@ PRIVATE
     tde2e/tde2e_integration.h
     telejet/telejet_lang.cpp
     telejet/telejet_lang.h
+    telejet/telejet_option.h
     telejet/telejet_performance.cpp
     telejet/telejet_performance.h
     telejet/telejet_settings.cpp

@@ -7,8 +7,11 @@ https://github.com/Zulut30/TeleJet/blob/dev/LEGAL
 */
 #pragma once
 
+#include <QtCore/QJsonObject>
+#include <QtCore/QJsonValue>
 #include <QtCore/QString>
 #include <atomic>
+#include <mutex>
 
 namespace TeleJet {
 
@@ -93,6 +96,12 @@ public:
 	// Enterprise policy indicator (true when telejet_policy.json overrides settings)
 	[[nodiscard]] bool hasEnterprisePolicy() const;
 
+	// Feature settings declared with TeleJet::Option (telejet_option.h), so
+	// new features don't add members to this widely included header.
+	// option() is safe on any thread, setOption() belongs to the main one.
+	[[nodiscard]] QJsonValue option(const QString &key) const;
+	void setOption(const QString &key, const QJsonValue &value);
+
 	[[nodiscard]] rpl::producer<> changes() const;
 
 private:
@@ -128,6 +137,10 @@ private:
 
 	bool _loaded = false;
 	bool _hasEnterprisePolicy = false;
+
+	// Every key read from the settings files, feature options included.
+	mutable std::mutex _optionsMutex;
+	QJsonObject _options;
 
 	rpl::event_stream<> _changes;
 
