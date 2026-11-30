@@ -18,7 +18,7 @@ Measured on the owner's PC (Ryzen 9 5950X, 32 GB, SATA SSD), Release build, wall
 | Change | Rebuild cost |
 |---|---|
 | nothing (no-op) | ~5 s |
-| one `telejet/*.cpp` file | ~19 s (compile 2-15 s, development link ~13 s) |
+| one `telejet/*.cpp` file | ~19 s (compile 2-15 s, development link ~13 s; ~45 s when the objects are out of memory) |
 | a heavy upstream `.cpp` (`history_widget.cpp`) | ~80 s (compile ~60 s) |
 | `telejet/telejet_settings.h` | 18 translation units, ~60 s |
 | a `lang.strings` key appended at the end | 1-3 translation units and the lang codegen, 30-90 s |
@@ -79,6 +79,15 @@ Loop tools:
 - `python tools/clang_check.py [files]` parses the changed C++ files with clang-cl in 5-15 s each and catches the GCC/Clang-only errors that the Linux CI job reports hours later. `cp tools/hooks/pre-push .git/hooks/pre-push` runs it before every push.
 - `powershell -NoProfile -File tools\smoke_win64.ps1` starts the build on a fresh temporary profile (in the tray), waits for startup, quits through the app and scans the logs for assertion failures, in about 10 s.
 - `tools\build_win64.cmd` keeps compiling after a failed file (`-k 0`), links development builds without identical code folding (13 s instead of 25 s; the binary is 311 MB instead of 254 MB) at below normal priority. Pass `--release-like` before measuring binary size, memory or speed.
+- `python tools\compact_objects.py` compresses the 16 GB of objects and libraries that the link reads with Windows WOF (XPRESS16K, 12:1: about 85% of them is mangled template names), keeping file times so ninja sees no change. A link that finds them out of memory (after a break, or when other programs use the RAM) takes ~45 s instead of 85-120 s. `dev_win64.ps1` runs it after every build that linked, for the objects that build rewrote uncompressed.
+
+## Release
+
+Only when the user asks for one: a release is a publication. The version is `kVersionStr` in `telejet/telejet_version.h`, and dev always carries the next unreleased version.
+
+1. `powershell -NoProfile -File tools\release.ps1` picks the newest commit that a nightly or manual full build packaged (commits after it may only change `tools/`, `docs/`, `.agents/` or Markdown files) and writes a notes draft from its commit subjects to `out\release-notes-<version>.md`. Without such a build it shows how to start one (`gh workflow run telejet-build.yml -R Zulut30/TeleJet --ref dev`, about 2.5 hours); `-Build` tags HEAD and lets the tag build the packages itself.
+2. Rewrite the draft in Russian for users: what changed for them, not commit subjects. Keep the download section.
+3. `powershell -NoProfile -File tools\release.ps1 -Notes out\release-notes-<version>.md` tags that commit (the tag message becomes the release text) and pushes the tag. CI checks that the tag names `kVersionStr` and publishes the packages of the earlier full build in a few minutes, with a standalone `TeleJet.exe` and `SHA256SUMS.txt`; versions with a `-` suffix are pre-releases. The script then commits the next development version (`-Next`, by default the last number plus one) and pushes dev.
 
 ## Steps
 
