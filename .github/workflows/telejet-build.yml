@@ -301,6 +301,9 @@ jobs:
           sudo mdutil -a -i off || true
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
+      # prepare.py rebuilds every stage when the runner's toolchain changes the
+      # stage keys, so a finished cache is saved as "-done-<hash of the keys>"
+      # and the newest one is restored by prefix.
       - name: Restore macOS Libraries cache
         id: cache-libs
         uses: actions/cache/restore@v4
@@ -308,7 +311,7 @@ jobs:
           path: |
             Libraries
             ThirdParty
-          key: telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}-done
+          key: telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}-done-
           restore-keys: |
             telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}-
             telejet-macos-libs-
@@ -333,15 +336,29 @@ jobs:
         id: deps-progress
         if: always() && steps.prepare.outcome != 'skipped'
         run: |
+          STAGES="$(for d in Libraries/cache_keys ThirdParty/cache_keys; do (cd "$d" 2>/dev/null && for f in $(ls | sort); do echo "$d/$f $(cat "$f")"; done); done | shasum -a 256 | cut -c1-16)"
           if [ "${{ steps.prepare.outcome }}" = "success" ]; then
-            PROGRESS=done
+            PROGRESS="done-$STAGES"
           else
-            PROGRESS="partial-$(for d in Libraries/cache_keys ThirdParty/cache_keys; do (cd "$d" 2>/dev/null && for f in $(ls | sort); do echo "$d/$f $(cat "$f")"; done); done | shasum -a 256 | cut -c1-16)"
+            PROGRESS="partial-$STAGES"
           fi
           echo "key=telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}-$PROGRESS" >> "$GITHUB_OUTPUT"
 
+      # A macOS cache takes about 5 GB of the 10 GB quota: only dev saves one,
+      # after dropping the one it replaces, so a save never evicts the Windows
+      # caches.
+      - name: Drop replaced macOS Libraries caches
+        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.key != steps.cache-libs.outputs.cache-matched-key && github.ref == 'refs/heads/dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key telejet-macos-libs- --limit 100 \
+            --json id --jq '.[].id' | while read -r id; do
+            gh cache delete "$id" -R "$GITHUB_REPOSITORY"
+          done
+
       - name: Save macOS Libraries cache
-        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.key != steps.cache-libs.outputs.cache-matched-key
+        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.key != steps.cache-libs.outputs.cache-matched-key && github.ref == 'refs/heads/dev'
         uses: actions/cache/save@v4
         with:
           path: |
