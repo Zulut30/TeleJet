@@ -38,9 +38,10 @@ Keep every iteration on the first rows:
 
 Loop tools:
 
+- `powershell -NoProfile -File tools\dev_win64.ps1 [-Restart] [-ReleaseLike] [-NoSmoke] [-NoClang]` is one iteration in one call: it loads a cached MSVC environment (no 2.6 s `vcvars64.bat`), runs the clang check next to the build, prints only the compiler, linker and CMake errors of every failing file (UTF-8, without repeats), runs the smoke test after a successful build and, with `-Restart`, restarts the user's TeleJet on the new build. Unchanged tree: ~3 s, ~11 s with the smoke test.
 - `python tools/clang_check.py [files]` parses the changed C++ files with clang-cl in 5-15 s each and catches the GCC/Clang-only errors that the Linux CI job reports hours later. `cp tools/hooks/pre-push .git/hooks/pre-push` runs it before every push.
 - `powershell -NoProfile -File tools\smoke_win64.ps1` starts the build on a fresh temporary profile (in the tray), waits for startup, quits through the app and scans the logs for assertion failures, in about 10 s.
-- `tools\build_win64.cmd` links development builds without identical code folding (13 s instead of 25 s; the binary is 311 MB instead of 254 MB) at below normal priority. Pass `--release-like` before measuring binary size, memory or speed.
+- `tools\build_win64.cmd` keeps compiling after a failed file (`-k 0`), links development builds without identical code folding (13 s instead of 25 s; the binary is 311 MB instead of 254 MB) at below normal priority. Pass `--release-like` before measuring binary size, memory or speed.
 
 ## Steps
 
@@ -50,10 +51,11 @@ Loop tools:
 - Preserve cross-platform builds (`Q_OS_WIN`, `Q_OS_MACOS`, `Q_OS_LINUX`) and clean warning checks (`/W4 /w15038 /w14265`). GCC rejects some code MSVC accepts (for example a `?:` between different `rpl` producer types); run `python tools/clang_check.py` before pushing.
 
 ### 2. Build Release Binary
-- Run the incremental Windows x64 Release build (it also moves a running `out/Release/TeleJet.exe` aside as `TeleJet.prev*.exe` so the linker can write the new one):
+- Run the incremental Windows x64 Release build, with the clang check and the smoke test (step 3), in one call. The build also moves a running `out/Release/TeleJet.exe` aside as `TeleJet.prev*.exe` so the linker can write the new one:
   ```powershell
-  cmd /c "tools\build_win64.cmd Release"
+  powershell -NoProfile -File tools\dev_win64.ps1
   ```
+  `cmd /c "tools\build_win64.cmd Release"` builds alone, with the full output.
 - Only build through this script: it pins the console code page that ninja needs to track header dependencies.
 - Fix any compile or link issues until the build finishes with exit code `0` and writes a fresh `out/Release/TeleJet.exe`.
 
@@ -66,8 +68,7 @@ Loop tools:
 - Confirm the push succeeded and capture the pushed commit SHA.
 
 ### 5. Launch the Updated Version on the User's PC
-- Close any previous running `TeleJet` instance cleanly (`-quit`).
-- Launch `out/Release/TeleJet.exe` via `Start-Process`.
+- Run `powershell -NoProfile -File tools\dev_win64.ps1 -Restart`: it quits the TeleJet that runs on the `out/Release` profile through `-quit` (smoke-test profiles are left alone), starts the new `out/Release/TeleJet.exe` and waits for its `Cold startup ready` line.
 - Verify the window is visible on the user's interactive desktop. If the command runner operates on an isolated non-interactive desktop where GUI windows cannot appear on the user's screen, stop any invisible process immediately (do not leave a hidden process locking `tdata`, and never attempt sandbox/session bypasses), inform the user clearly, and provide the exact binary path.
 
 ### 6. Final Summary
