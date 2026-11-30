@@ -1,7 +1,10 @@
 name: TeleJet Build & Release
 
-# Pushes and pull requests get a fast portability check (Linux only, ccache).
+# Pushes and pull requests get a fast portability check (Linux only).
 # The full Windows + macOS + Linux build runs nightly, on demand and for tags.
+# Windows and Linux reuse the compiled objects of the newest earlier build on
+# dev, so they compile only what changed since (clean_build or the weekly
+# Sunday nightly compile everything).
 # A release tag on a commit that a full build already packaged publishes those
 # packages in minutes instead of building them again (tools/release.ps1).
 on:
@@ -39,6 +42,11 @@ on:
         options:
           - Release
           - Debug
+      clean_build:
+        description: 'Compile everything, without the objects of an earlier build'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: write
@@ -85,7 +93,7 @@ jobs:
               --commit "$GITHUB_SHA" --status success --limit 20 \
               --json databaseId --jq '.[].databaseId'); do
             names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
-              --jq '[.artifacts[] | select(.expired | not) | .name] | sort | join(" ")')
+              --jq '[.artifacts[] | select(.expired | not) | .name | select(startswith("TeleJet-"))] | sort | join(" ")')
             if [ "$names" = "$expected" ]; then
               echo "Publishing the packages of run $id."
               echo "run_id=$id" >> "$GITHUB_OUTPUT"
@@ -229,6 +237,43 @@ jobs:
           path: ${{ env.LibrariesPath }}
           key: ${{ steps.deps-progress.outputs.libs }}
 
+      # Builds on dev keep their compiled objects as an artifact named after the
+      # compiler, SDK, CMake and dependencies, so the next build with the same
+      # ones compiles only what changed since (.github/scripts/telejet_objects.py).
+      - name: Name the compiled objects
+        shell: bash
+        run: |
+          key=$(printf '%s\n' "$VCToolsVersion" "$WindowsSDKVersion" "$(cmake --version | head -n1)" "$CACHE_KEY" \
+            | sha256sum | cut -c1-16)
+          echo "OBJECTS_NAME=telejet-objects-win64-$BUILD_CONFIG-$key" >> "$GITHUB_ENV"
+
+      # Any failure here falls back to compiling everything. A weekly scheduled
+      # build and the clean_build input compile everything on purpose.
+      - name: Restore compiled objects
+        shell: bash
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLEAN_BUILD: ${{ inputs.clean_build }}
+        run: |
+          cd "$(cygpath -u "$TBUILD")/TeleJet"
+          if [ "$CLEAN_BUILD" = true ] || { [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date -u +%u)" = 7 ]; }; then
+            echo "Clean build: everything compiles."
+            exit 0
+          fi
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$OBJECTS_NAME&per_page=20" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "dev")][0].workflow_run.id // empty')
+          if [ -z "$run_id" ]; then
+            echo "No compiled objects for this toolchain yet: everything compiles."
+            exit 0
+          fi
+          trap 'echo "Could not reuse the objects of run $run_id: everything compiles."; rm -rf out' ERR
+          archive="$(cygpath -u "$RUNNER_TEMP")/objects"
+          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n "$OBJECTS_NAME" -D "$archive"
+          zstd -d --long=27 -c "$archive/objects.tar.zst" | tar --force-local -xf -
+          rm -rf "$archive"
+          python .github/scripts/telejet_objects.py restore-times out
+
       - name: Configure and build TeleJet (Windows x64)
         env:
           API_ID: ${{ secrets.TELEJET_API_ID }}
@@ -277,6 +322,37 @@ jobs:
           name: TeleJet-Windows-x64${{ env.BUILD_CONFIG == 'Debug' && '-Debug' || '' }}
           path: TeleJet-Windows-x64.zip
           retention-days: 14
+
+      - name: Pack compiled objects
+        if: github.ref == 'refs/heads/dev'
+        shell: bash
+        run: |
+          cd "$(cygpath -u "$TBUILD")/TeleJet"
+          python .github/scripts/telejet_objects.py record out
+          tar --force-local --format=posix -cf - out \
+            | zstd -T0 -3 --long=27 -q -o "$(cygpath -u "$RUNNER_TEMP")/objects.tar.zst"
+          du -h "$(cygpath -u "$RUNNER_TEMP")/objects.tar.zst"
+
+      - name: Upload compiled objects
+        id: upload-objects
+        if: github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.OBJECTS_NAME }}
+          path: ${{ runner.temp }}/objects.tar.zst
+          retention-days: 7
+          compression-level: 0
+
+      - name: Drop older compiled objects
+        if: steps.upload-objects.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.upload-objects.outputs.artifact-id }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.name | startswith(\"telejet-objects-win64-\")) | select(.id != $KEEP) | .id" \
+            | while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
 
   macos:
     name: macOS
@@ -403,8 +479,6 @@ jobs:
     needs: release-check
     if: ${{ !cancelled() && !needs.release-check.outputs.run_id && needs.release-check.result != 'failure' }}
     runs-on: ubuntu-latest
-    env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
 
     steps:
       - name: Checkout TeleJet
@@ -414,8 +488,6 @@ jobs:
 
       - name: Install tools and generate Linux Dockerfile
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache
           curl -sSL https://install.python-poetry.org | python3 -
           export PATH="$HOME/.local/bin:$PATH"
           cd Telegram/build/docker/centos_env
@@ -481,12 +553,35 @@ jobs:
         if: steps.pull.outputs.found != 'true' && github.event_name != 'pull_request'
         run: docker push "$IMAGE"
 
-      - name: Restore ccache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
-          restore-keys: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-
+      # The compiled objects of the newest earlier build on dev with the same
+      # dependency image, as on Windows. ccache gave no hits with the GCC
+      # precompiled headers, even for the same commit.
+      - name: Name the compiled objects
+        run: |
+          key=$(printf '%s\n' "$IMAGE" | sha256sum | cut -c1-16)
+          echo "OBJECTS_NAME=telejet-objects-linux-$BUILD_CONFIG-$key" >> "$GITHUB_ENV"
+
+      - name: Restore compiled objects
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLEAN_BUILD: ${{ inputs.clean_build }}
+        run: |
+          if [ "$CLEAN_BUILD" = true ] || { [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date -u +%u)" = 7 ]; }; then
+            echo "Clean build: everything compiles."
+            exit 0
+          fi
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$OBJECTS_NAME&per_page=20" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "dev")][0].workflow_run.id // empty')
+          if [ -z "$run_id" ]; then
+            echo "No compiled objects for this toolchain yet: everything compiles."
+            exit 0
+          fi
+          trap 'echo "Could not reuse the objects of run $run_id: everything compiles."; rm -rf out' ERR
+          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n "$OBJECTS_NAME" -D "$RUNNER_TEMP/objects"
+          zstd -d --long=27 -c "$RUNNER_TEMP/objects/objects.tar.zst" | tar -xf -
+          rm -rf "$RUNNER_TEMP/objects"
+          python3 .github/scripts/telejet_objects.py restore-times out
 
       - name: Build TeleJet (Linux x64)
         id: build
@@ -495,7 +590,6 @@ jobs:
           API_ID: ${{ secrets.TELEJET_API_ID }}
           API_HASH: ${{ secrets.TELEJET_API_HASH }}
         run: |
-          mkdir -p "${{ env.CCACHE_DIR }}"
           if [ -n "$API_ID" ] && [ -n "$API_HASH" ]; then
             API_ARGS="-D TDESKTOP_API_ID=$API_ID -D TDESKTOP_API_HASH=$API_HASH"
           else
@@ -504,42 +598,15 @@ jobs:
           docker run --rm \
             -u $(id -u) \
             -v "$PWD:/usr/src/tdesktop" \
-            -v "${{ env.CCACHE_DIR }}:/var/cache/ccache" \
             -e CONFIG=${{ env.BUILD_CONFIG }} \
-            -e CCACHE_SLOPPINESS=pch_defines,time_macros \
-            -e CCACHE_MAXSIZE=1500M \
             -e KEEP_GOING=1 \
             "$IMAGE" \
-            env -u CCACHE_DISABLE bash -c 'ccache -z > /dev/null
-              /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh "$@"
-              status=$?
-              ccache -s -v || ccache -s
-              exit $status' build.sh \
+            /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
             -D DESKTOP_APP_ENABLE_LTO=OFF \
             $API_ARGS
-
-      # Only the newest ccache entry is kept, so it stays within the cache quota.
-      # A cancelled run keeps the previous one: its partial cache would replace it.
-      - name: Save ccache
-        id: save-ccache
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.event_name != 'pull_request' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
-
-      - name: Drop older ccache entries
-        if: always() && steps.save-ccache.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEEP: telejet-linux-ccache-${{ env.BUILD_CONFIG }}-${{ github.run_id }}
-        run: |
-          gh cache list -R "$GITHUB_REPOSITORY" --key telejet-linux-ccache- --limit 100 --json id,key \
-            --jq ".[] | select(.key != \"$KEEP\") | .id" \
-            | xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY"
 
       - name: Package Linux artifact
         run: |
@@ -551,6 +618,33 @@ jobs:
           name: TeleJet-Linux-x64${{ env.BUILD_CONFIG == 'Debug' && '-Debug' || '' }}
           path: TeleJet-Linux-x64.tar.gz
           retention-days: 14
+
+      - name: Pack compiled objects
+        if: github.ref == 'refs/heads/dev'
+        run: |
+          python3 .github/scripts/telejet_objects.py record out
+          tar --format=posix -cf - out | zstd -T0 -3 --long=27 -q -o "$RUNNER_TEMP/objects.tar.zst"
+          du -h "$RUNNER_TEMP/objects.tar.zst"
+
+      - name: Upload compiled objects
+        id: upload-objects
+        if: github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.OBJECTS_NAME }}
+          path: ${{ runner.temp }}/objects.tar.zst
+          retention-days: 7
+          compression-level: 0
+
+      - name: Drop older compiled objects
+        if: steps.upload-objects.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.upload-objects.outputs.artifact-id }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.name | startswith(\"telejet-objects-linux-\")) | select(.id != $KEEP) | .id" \
+            | while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
 
   publish-release:
     name: Publish GitHub Release

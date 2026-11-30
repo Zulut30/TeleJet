@@ -93,8 +93,9 @@ $target = $null
 $runs = Invoke-GhJson run list -R $github --workflow telejet-build.yml --branch dev `
     --status success --limit 30 --json 'databaseId,headSha,createdAt'
 foreach ($run in $runs) {
+    # Packages only: a run also uploads the compiled objects for later builds.
     $names = & gh api "repos/$github/actions/runs/$($run.databaseId)/artifacts" `
-        --jq '.artifacts[] | select(.expired | not) | .name'
+        --jq '.artifacts[] | select(.expired | not) | .name' | Where-Object { $_ -clike 'TeleJet-*' }
     if ((@($names | Sort-Object) -join ' ') -ne (@($packages | Sort-Object) -join ' ')) {
         continue
     }
