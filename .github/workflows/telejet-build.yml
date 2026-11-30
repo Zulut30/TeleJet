@@ -342,6 +342,7 @@ jobs:
           path: ${{ runner.temp }}/objects.tar.zst
           retention-days: 7
           compression-level: 0
+          overwrite: true
 
       - name: Drop older compiled objects
         if: steps.upload-objects.outcome == 'success'
@@ -635,6 +636,7 @@ jobs:
           path: ${{ runner.temp }}/objects.tar.zst
           retention-days: 7
           compression-level: 0
+          overwrite: true
 
       - name: Drop older compiled objects
         if: steps.upload-objects.outcome == 'success'
