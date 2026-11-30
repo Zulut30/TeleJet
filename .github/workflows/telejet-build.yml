@@ -2,6 +2,8 @@ name: TeleJet Build & Release
 
 # Pushes and pull requests get a fast portability check (Linux only, ccache).
 # The full Windows + macOS + Linux build runs nightly, on demand and for tags.
+# A release tag on a commit that a full build already packaged publishes those
+# packages in minutes instead of building them again (tools/release.ps1).
 on:
   push:
     branches:
@@ -52,9 +54,53 @@ env:
   BUILD_CONFIG: ${{ inputs.build_type || 'Release' }}
 
 jobs:
+  release-check:
+    name: Check release tag
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.prebuilt.outputs.run_id }}
+    steps:
+      # Upstream tdesktop tags also start with "v": only a tag that names the
+      # version in telejet_version.h becomes a TeleJet release.
+      - name: Check the tag names the TeleJet version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/Telegram/SourceFiles/telejet/telejet_version.h?ref=$GITHUB_SHA" \
+            | sed -n 's/.*kVersionStr = "\([^"]*\)".*/\1/p')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match kVersionStr \"$version\" in telejet_version.h."
+            exit 1
+          fi
+
+      - name: Find packages already built for this commit
+        id: prebuilt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          expected="TeleJet-Linux-x64 TeleJet-Windows-x64 TeleJet-macOS"
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow telejet-build.yml \
+              --commit "$GITHUB_SHA" --status success --limit 20 \
+              --json databaseId --jq '.[].databaseId'); do
+            names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
+              --jq '[.artifacts[] | select(.expired | not) | .name] | sort | join(" ")')
+            if [ "$names" = "$expected" ]; then
+              echo "Publishing the packages of run $id."
+              echo "run_id=$id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No finished full build of $GITHUB_SHA: building it."
+
   windows-x64:
     name: Windows x64
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    needs: release-check
+    if: >-
+      ${{ !cancelled() && !needs.release-check.outputs.run_id &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      needs.release-check.result == 'success') }}
     runs-on: windows-latest
     defaults:
       run:
@@ -224,16 +270,21 @@ jobs:
           }
           Compress-Archive -Path "$pkgDir\*" -DestinationPath "$env:GITHUB_WORKSPACE\TeleJet-Windows-x64.zip" -Force
 
+      # A Debug build's name differs, so a release never reuses its packages.
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TeleJet-Windows-x64
+          name: TeleJet-Windows-x64${{ env.BUILD_CONFIG == 'Debug' && '-Debug' || '' }}
           path: TeleJet-Windows-x64.zip
           retention-days: 14
 
   macos:
     name: macOS
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    needs: release-check
+    if: >-
+      ${{ !cancelled() && !needs.release-check.outputs.run_id &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      needs.release-check.result == 'success') }}
     runs-on: macos-latest
 
     steps:
@@ -326,12 +377,14 @@ jobs:
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TeleJet-macOS
+          name: TeleJet-macOS${{ env.BUILD_CONFIG == 'Debug' && '-Debug' || '' }}
           path: TeleJet-macOS.zip
           retention-days: 14
 
   linux-x64:
     name: Linux x64
+    needs: release-check
+    if: ${{ !cancelled() && !needs.release-check.outputs.run_id && needs.release-check.result != 'failure' }}
     runs-on: ubuntu-latest
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -473,29 +526,63 @@ jobs:
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TeleJet-Linux-x64
+          name: TeleJet-Linux-x64${{ env.BUILD_CONFIG == 'Debug' && '-Debug' || '' }}
           path: TeleJet-Linux-x64.tar.gz
           retention-days: 14
 
   publish-release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows-x64, macos, linux-x64]
+    needs: [release-check, windows-x64, macos, linux-x64]
+    if: >-
+      ${{ !cancelled() && needs.release-check.result == 'success' &&
+      (needs.release-check.outputs.run_id ||
+      (needs.windows-x64.result == 'success' && needs.macos.result == 'success' &&
+      needs.linux-x64.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
-      - name: Download all artifacts
+      - name: Download the packages of this run
+        if: ${{ !needs.release-check.outputs.run_id }}
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
           merge-multiple: true
+
+      - name: Download the packages of the earlier full build
+        if: ${{ needs.release-check.outputs.run_id }}
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+          run-id: ${{ needs.release-check.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Add the standalone Windows executable
+        run: unzip -j release-artifacts/TeleJet-Windows-x64.zip TeleJet.exe -d release-artifacts
 
       - name: Generate SHA256 checksums
         run: |
           cd release-artifacts
           sha256sum * > SHA256SUMS.txt
 
+      # tools/release.ps1 writes the release notes into the annotated tag.
+      - name: Read the release notes from the tag
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          read -r type sha <<< "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
+            --jq '.object.type + " " + .object.sha')"
+          : > notes.md
+          if [ "$type" = tag ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .message > notes.md
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: TeleJet ${{ steps.notes.outputs.version }}
+          body_path: notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: release-artifacts/*
