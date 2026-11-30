@@ -71,7 +71,7 @@ The TeleJet section builder (`telejet_settings_section.cpp`) calls `TeleJet::Add
 - **Styles:** never edit upstream `.style` files. Put TeleJet styles in `telejet/telejet.style`; when the first one is needed, create the file and add it to `style_files` in `Telegram/cmake/td_ui.cmake`.
 - **State and logic** live in `telejet/` (own headers included only by the few files that need them). Upstream code gets one-line hooks in `.cpp` files that call into `telejet/`; avoid adding members to the heavy upstream headers above. Iterate inside `telejet/*.cpp` (5-15 s to compile); the biggest upstream files take 50 s alone and 4-6 min during a full rebuild (`history_widget.cpp`, `history_item.cpp`, `info_profile_actions.cpp`).
 - **Submodules** (`Telegram/lib_*`, `Telegram/codegen`, `cmake`) are upstream repositories checked out detached; TeleJet cannot push changes to them. Keep every change in this repository, under `Telegram/SourceFiles`, `Telegram/cmake` or `Telegram/Resources`.
-- **Batch:** draft several features, then build and fix them together; push to `dev` once per work block (each push runs the Linux CI check, full 3-platform builds run nightly).
+- **Batch:** draft several features, then build and fix them together; push to `dev` once per work block (each push runs the Linux CI check, full 3-platform builds run nightly). Windows and Linux CI builds reuse the compiled objects of the newest dev build and compile only what changed since; `gh workflow run telejet-build.yml -R Zulut30/TeleJet --ref dev -f clean_build=true` compiles everything, and so does the Sunday nightly.
 
 Loop tools:
 
