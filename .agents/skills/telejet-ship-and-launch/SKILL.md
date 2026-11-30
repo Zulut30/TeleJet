@@ -30,7 +30,44 @@ Measured on the owner's PC (Ryzen 9 5950X, 32 GB, SATA SSD), Release build, wall
 Keep every iteration on the first rows:
 
 - **Strings:** declare new TeleJet strings as `TeleJet::Phrase{ u"English", u"Русский" }` (`telejet/telejet_lang.h`) next to the code that shows them; call `phrase()` for a live producer and `phrase(tr::now)` for the current value. Unlike a `lang.strings` key, it needs no codegen and no separate Russian override in `lang/lang_instance.cpp`.
-- **Settings:** declare a feature's settings as `TeleJet::Option<bool|int|QString>` (`telejet/telejet_option.h`) in the feature's own file. They live in the same `telejet_settings.json` with the policy overlay; never add members to `telejet/telejet_settings.h`.
+- **Settings:** declare a feature's settings as `TeleJet::Option<bool|int|QString>` (`telejet/telejet_option.h`) in the feature's own file. They live in the same `telejet_settings.json` with the policy overlay; never add members to `telejet/telejet_settings.h`. Show a boolean one in the TeleJet settings section with `TeleJet::AddOptionToggle(builder, option, title, keywords)` (`telejet/telejet_settings_rows.h`).
+
+A new feature then looks like this, with both files listed in `Telegram/CMakeLists.txt` next to the other `telejet/` files:
+
+```cpp
+// telejet/telejet_example.h
+namespace Settings::Builder {
+class SectionBuilder;
+} // namespace Settings::Builder
+
+namespace TeleJet {
+
+[[nodiscard]] bool ExampleEnabled(); // for the upstream hook
+void AddExampleSettings(::Settings::Builder::SectionBuilder &builder);
+
+} // namespace TeleJet
+
+// telejet/telejet_example.cpp
+namespace TeleJet {
+namespace {
+
+const auto kEnabled = Option<bool>(u"exampleEnabled"_q, false);
+constexpr auto kTitle = Phrase{ u"Example", u"Пример" };
+
+} // namespace
+
+bool ExampleEnabled() {
+	return kEnabled.current();
+}
+
+void AddExampleSettings(::Settings::Builder::SectionBuilder &builder) {
+	AddOptionToggle(builder, kEnabled, kTitle, { u"example"_q, u"пример"_q });
+}
+
+} // namespace TeleJet
+```
+
+The TeleJet section builder (`telejet_settings_section.cpp`) calls `TeleJet::AddExampleSettings(builder)` where the row belongs, and the upstream `.cpp` hook calls `TeleJet::ExampleEnabled()`.
 - **Styles:** never edit upstream `.style` files. Put TeleJet styles in `telejet/telejet.style`; when the first one is needed, create the file and add it to `style_files` in `Telegram/cmake/td_ui.cmake`.
 - **State and logic** live in `telejet/` (own headers included only by the few files that need them). Upstream code gets one-line hooks in `.cpp` files that call into `telejet/`; avoid adding members to the heavy upstream headers above. Iterate inside `telejet/*.cpp` (5-15 s to compile); the biggest upstream files take 50 s alone and 4-6 min during a full rebuild (`history_widget.cpp`, `history_item.cpp`, `info_profile_actions.cpp`).
 - **Submodules** (`Telegram/lib_*`, `Telegram/codegen`, `cmake`) are upstream repositories checked out detached; TeleJet cannot push changes to them. Keep every change in this repository, under `Telegram/SourceFiles`, `Telegram/cmake` or `Telegram/Resources`.
