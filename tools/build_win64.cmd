@@ -37,8 +37,11 @@ if "%VCVARS%"=="" (
     exit /b 1
 )
 
+REM tools\dev_win64.ps1 passes in a cached MSVC environment: skip the 2.6 s setup.
+if defined VCToolsVersion if "!VCToolsVersion:~0,5!"=="14.44" goto vcvars_ready
 call "%VCVARS%" -vcvars_ver=14.44
 if errorlevel 1 exit /b 1
+:vcvars_ready
 
 REM Ninja tracks header dependencies by matching the localized /showIncludes prefix of
 REM cl.exe. cl prints it in the console output code page, while CMake decodes it with the
@@ -176,9 +179,10 @@ if not "!OLD_MODE!"=="!LINK_MODE!" if exist "%OUT_BIN%\TeleJet.exe" del /f /q "%
 echo [TeleJet] Link mode: !LINK_MODE!
 
 REM Below normal priority keeps the desktop responsive during long rebuilds;
-REM compilers and linkers started by ninja inherit it.
+REM compilers and linkers started by ninja inherit it. -k 0 keeps compiling
+REM after a failed file, so one build reports every broken file.
 echo [TeleJet] Building TeleJet ^(%CONFIG%^)...
-start "" /b /wait /belownormal cmake --build "%REPO_DIR%\out" --config %CONFIG% --target Telegram --parallel
+start "" /b /wait /belownormal cmake --build "%REPO_DIR%\out" --config %CONFIG% --target Telegram --parallel -- -k 0
 set "BUILD_ERR=!errorlevel!"
 if defined TJ_OLD_CP chcp !TJ_OLD_CP! >nul
 if not "!BUILD_ERR!"=="0" exit /b 1
