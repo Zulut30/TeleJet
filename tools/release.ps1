@@ -107,7 +107,7 @@ foreach ($run in $runs) {
         $target = $run.headSha
         Write-Step ("Packages: full build {0} of {1} ({2})" -f $run.databaseId, $target.Substring(0, 10), $run.createdAt)
     } else {
-        Write-Step ("The newest full build {0} is older than {1} changed files." -f $run.databaseId, $changed.Count)
+        Write-Step ("The newest full build {0} lacks {1} files changed since." -f $run.databaseId, $changed.Count)
     }
     break
 }
