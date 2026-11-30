@@ -126,6 +126,19 @@ if "%RECONFIGURE%"=="1" (
     )
 )
 
+REM A running TeleJet.exe cannot be overwritten, but it can be renamed. Move it
+REM aside so the linker can write the new binary; the running instance keeps
+REM working and the next launch picks up the fresh build.
+set "OUT_BIN=%REPO_DIR%\out\%CONFIG%"
+del /f /q "%OUT_BIN%\TeleJet.prev*.exe" >nul 2>&1
+if exist "%OUT_BIN%\TeleJet.exe" (
+    (call ) 2>nul >>"%OUT_BIN%\TeleJet.exe" || (
+        set "PREV_NAME=TeleJet.prev.exe"
+        if exist "%OUT_BIN%\TeleJet.prev.exe" set "PREV_NAME=TeleJet.prev-!RANDOM!.exe"
+        ren "%OUT_BIN%\TeleJet.exe" "!PREV_NAME!" && echo [TeleJet] TeleJet.exe is running, moved it aside as !PREV_NAME!
+    )
+)
+
 echo [TeleJet] Building TeleJet ^(%CONFIG%^)...
 cmake --build "%REPO_DIR%\out" --config %CONFIG% --target Telegram --parallel
 set "BUILD_ERR=!errorlevel!"
