@@ -86,7 +86,8 @@ if "%USE_MSVC_LINK%"=="0" (
 
 set "LINKER_ARGS="
 if defined LLD_LINK (
-    if defined LLD_DIR set "PATH=!LLD_DIR!;!PATH!"
+    REM Last in PATH: first, a fresh configure takes LLVM's clang as the compiler.
+    if defined LLD_DIR set "PATH=!PATH!;!LLD_DIR!"
     echo [TeleJet] Fast linker detected: !LLD_LINK!
     set "LINKER_ARGS=-D CMAKE_LINKER_TYPE=LLD"
     REM A -D value without a type is cached as CMAKE_LINKER_TYPE:UNINITIALIZED=LLD.

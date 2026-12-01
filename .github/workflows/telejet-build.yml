@@ -289,9 +289,10 @@ jobs:
             set "API_ARGS=-D TDESKTOP_API_TEST=ON"
           )
           set "LINKER_ARGS="
+          REM LLVM goes last in PATH: first, its clang.exe would become the compiler.
           if exist "C:\Program Files\LLVM\bin\lld-link.exe" (
             echo Using LLVM lld-link for fast low-memory linking
-            set "PATH=C:\Program Files\LLVM\bin;%PATH%"
+            set "PATH=%PATH%;C:\Program Files\LLVM\bin"
             set "LINKER_ARGS=-D CMAKE_LINKER_TYPE=LLD"
           )
           call %TBUILD%\TeleJet\Telegram\configure.bat ^
