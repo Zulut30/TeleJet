@@ -365,14 +365,20 @@ jobs:
             --jq ".artifacts[] | select(.name | startswith(\"telejet-objects-win64-\")) | select(.id != $KEEP) | .id" \
             | while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
 
+  # A universal Xcode build compiles everything twice on one 3-core runner.
+  # arm64 and x86_64 build on two runners at once instead, and macos-universal
+  # merges them with lipo, as Xcode's universal build does.
   macos:
-    name: macOS
+    name: macOS (${{ matrix.arch }})
     needs: release-check
     if: >-
       ${{ !cancelled() && !needs.release-check.outputs.run_id &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       needs.release-check.result == 'success') }}
     runs-on: macos-latest
+    strategy:
+      matrix:
+        arch: [arm64, x86_64]
 
     steps:
       - name: Checkout TeleJet
@@ -387,6 +393,12 @@ jobs:
           brew install automake libtool meson nasm ninja pkg-config
           sudo mdutil -a -i off || true
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      # The x86_64 build also makes x86_64 code generators, which run on this
+      # arm64 runner through Rosetta.
+      - name: Install Rosetta
+        if: matrix.arch == 'x86_64'
+        run: arch -x86_64 /usr/bin/true 2> /dev/null || sudo softwareupdate --install-rosetta --agree-to-license
 
       # prepare.py rebuilds every stage when the runner's toolchain changes the
       # stage keys, so a finished cache is saved as "-done-<hash of the keys>"
@@ -431,11 +443,11 @@ jobs:
           fi
           echo "key=telejet-macos-libs-${{ env.BUILD_CONFIG }}-${{ hashFiles('TeleJet/Telegram/build/prepare/prepare.py') }}-$PROGRESS" >> "$GITHUB_OUTPUT"
 
-      # A macOS cache takes about 5 GB of the 10 GB quota: only dev saves one,
-      # after dropping the one it replaces, so a save never evicts the Windows
-      # caches.
+      # A macOS cache takes about 5 GB of the 10 GB quota: only the arm64 build
+      # on dev saves one, after dropping the one it replaces, so a save never
+      # evicts the Windows caches.
       - name: Drop replaced macOS Libraries caches
-        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.key != steps.cache-libs.outputs.cache-matched-key && github.ref == 'refs/heads/dev'
+        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.key != steps.cache-libs.outputs.cache-matched-key && github.ref == 'refs/heads/dev' && matrix.arch == 'arm64'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -445,7 +457,7 @@ jobs:
           done
 
       - name: Save macOS Libraries cache
-        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.key != steps.cache-libs.outputs.cache-matched-key && github.ref == 'refs/heads/dev'
+        if: always() && steps.deps-progress.outcome == 'success' && steps.deps-progress.outputs.key != steps.cache-libs.outputs.cache-matched-key && github.ref == 'refs/heads/dev' && matrix.arch == 'arm64'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -466,6 +478,8 @@ jobs:
           fi
           ./configure.sh \
             -D CMAKE_CONFIGURATION_TYPES=${{ env.BUILD_CONFIG }} \
+            -D CMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
+            -D DESKTOP_APP_MAC_ARCH=${{ matrix.arch }} \
             -D CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
@@ -478,10 +492,52 @@ jobs:
         timeout-minutes: 5
         run: python3 TeleJet/.github/scripts/telejet_smoke.py TeleJet/out/${{ env.BUILD_CONFIG }}/TeleJet.app/Contents/MacOS/TeleJet
 
-      - name: Package macOS artifact
+      # ditto keeps the bundle's symlinks and permissions. The lowercase name
+      # keeps this half-package out of releases.
+      - name: Package the ${{ matrix.arch }} build
         run: |
           cd TeleJet/out/${{ env.BUILD_CONFIG }}
-          ditto -c -k --sequesterRsrc --keepParent TeleJet.app "$GITHUB_WORKSPACE/TeleJet-macOS.zip"
+          ditto -c -k --sequesterRsrc --keepParent TeleJet.app "$GITHUB_WORKSPACE/TeleJet-${{ matrix.arch }}.zip"
+
+      - name: Upload the ${{ matrix.arch }} build
+        uses: actions/upload-artifact@v4
+        with:
+          name: telejet-macos-${{ matrix.arch }}-app
+          path: TeleJet-${{ matrix.arch }}.zip
+          retention-days: 1
+          compression-level: 0
+
+  macos-universal:
+    name: macOS universal
+    needs: [release-check, macos]
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout the CI scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+
+      - name: Download the arm64 and x86_64 builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: telejet-macos-*-app
+          path: builds
+          merge-multiple: true
+
+      - name: Merge them into a universal bundle
+        run: |
+          ditto -x -k builds/TeleJet-arm64.zip arm64
+          ditto -x -k builds/TeleJet-x86_64.zip x86_64
+          python3 .github/scripts/telejet_mac_universal.py arm64/TeleJet.app x86_64/TeleJet.app universal/TeleJet.app
+
+      - name: Smoke test
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python3 .github/scripts/telejet_smoke.py universal/TeleJet.app/Contents/MacOS/TeleJet
+
+      - name: Package macOS artifact
+        run: ditto -c -k --sequesterRsrc --keepParent universal/TeleJet.app "$GITHUB_WORKSPACE/TeleJet-macOS.zip"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
@@ -672,18 +728,20 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [release-check, windows-x64, macos, linux-x64]
+    needs: [release-check, windows-x64, macos-universal, linux-x64]
     if: >-
       ${{ !cancelled() && needs.release-check.result == 'success' &&
       (needs.release-check.outputs.run_id ||
-      (needs.windows-x64.result == 'success' && needs.macos.result == 'success' &&
+      (needs.windows-x64.result == 'success' && needs.macos-universal.result == 'success' &&
       needs.linux-x64.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
+      # Packages only: a run also keeps compiled objects and macOS halves.
       - name: Download the packages of this run
         if: ${{ !needs.release-check.outputs.run_id }}
         uses: actions/download-artifact@v4
         with:
+          pattern: TeleJet-*
           path: release-artifacts
           merge-multiple: true
 
@@ -691,6 +749,7 @@ jobs:
         if: ${{ needs.release-check.outputs.run_id }}
         uses: actions/download-artifact@v4
         with:
+          pattern: TeleJet-*
           path: release-artifacts
           merge-multiple: true
           run-id: ${{ needs.release-check.outputs.run_id }}
