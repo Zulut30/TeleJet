@@ -47,6 +47,13 @@ def main():
 
     executable = os.path.abspath(options.executable)
     work = tempfile.mkdtemp(prefix="telejet-smoke-")
+    # A fresh profile counts as a new version, and a new version registers
+    # the tg://, ton:// and tonsite:// handlers with its own -workdir: links
+    # would then open this temporary profile instead of the user's TeleJet.
+    os.makedirs(os.path.join(work, "tdata"))
+    with open(os.path.join(work, "tdata", "experimental_options.json"),
+              "w") as options_file:
+        options_file.write('{ "skip-url-scheme-register": true }')
     log = os.path.join(work, "log.txt")
     started = time.time()
     process = subprocess.Popen(

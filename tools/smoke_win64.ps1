@@ -17,6 +17,12 @@ $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
 $work = Join-Path $env:TEMP ('telejet-smoke-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $work | Out-Null
+# A fresh profile counts as a new version, and a new version registers the
+# tg://, ton:// and tonsite:// handlers with its own -workdir: links from a
+# browser would then open this temporary profile instead of the user's TeleJet.
+$tdata = Join-Path $work 'tdata'
+New-Item -ItemType Directory -Path $tdata | Out-Null
+[IO.File]::WriteAllText((Join-Path $tdata 'experimental_options.json'), '{ "skip-url-scheme-register": true }')
 $arguments = @('-workdir', "`"$work`"", '-debug')
 if (-not $Show) { $arguments += '-startintray' }
 
