@@ -305,6 +305,13 @@ jobs:
             -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=
           cmake --build ..\out --config ${{ env.BUILD_CONFIG }} --target Telegram --parallel -- -k 0
 
+      # Starts the build on a fresh profile and quits it (.github/scripts/
+      # telejet_smoke.py). Not blocking until it proves reliable on runners.
+      - name: Smoke test
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python %TBUILD%\TeleJet\.github\scripts\telejet_smoke.py %TBUILD%\TeleJet\out\${{ env.BUILD_CONFIG }}\TeleJet.exe
+
       - name: Package Windows artifact
         shell: pwsh
         run: |
@@ -465,6 +472,11 @@ jobs:
             $API_ARGS
           cmake --build ../out --config ${{ env.BUILD_CONFIG }} --target Telegram --parallel
 
+      - name: Smoke test
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python3 TeleJet/.github/scripts/telejet_smoke.py TeleJet/out/${{ env.BUILD_CONFIG }}/TeleJet.app/Contents/MacOS/TeleJet
+
       - name: Package macOS artifact
         run: |
           cd TeleJet/out/${{ env.BUILD_CONFIG }}
@@ -610,6 +622,13 @@ jobs:
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
             -D DESKTOP_APP_ENABLE_LTO=OFF \
             $API_ARGS
+
+      - name: Smoke test
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          command -v xvfb-run > /dev/null || { sudo apt-get update && sudo apt-get install -y xvfb; }
+          xvfb-run -a python3 .github/scripts/telejet_smoke.py out/${{ env.BUILD_CONFIG }}/TeleJet
 
       - name: Package Linux artifact
         run: |
