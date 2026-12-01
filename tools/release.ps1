@@ -114,10 +114,18 @@ foreach ($run in $runs) {
 }
 
 if (-not $target) {
-    $active = @(Invoke-GhJson run list -R $github --workflow telejet-build.yml --commit $head `
-        --json 'databaseId,status,event' | Where-Object {
-            $_.status -ne 'completed' -and ($_.event -eq 'schedule' -or $_.event -eq 'workflow_dispatch')
+    $full = @(Invoke-GhJson run list -R $github --workflow telejet-build.yml --commit $head `
+        --json 'databaseId,status,conclusion,event' | Where-Object {
+            $_.event -eq 'schedule' -or $_.event -eq 'workflow_dispatch'
         })
+    $active = @($full | Where-Object { $_.status -ne 'completed' })
+    # GitHub sometimes starts no macOS runner ("not acquired"): rerunning only
+    # the failed jobs keeps the run's other packages.
+    $failed = @($full | Where-Object { $_.conclusion -eq 'failure' } | Select-Object -First 1)
+    if ($failed.Count -gt 0 -and $active.Count -eq 0 -and -not $Build) {
+        Write-Step ("The full build {0} of HEAD failed. If a job never started, rerun only the failed ones:" -f $failed[0].databaseId)
+        Write-Step ("  gh run rerun {0} --failed -R $github" -f $failed[0].databaseId)
+    }
     if ($Build) {
         $target = $head
         Write-Step 'No full build of HEAD: the tag builds all three platforms (about 2.5 hours).'
